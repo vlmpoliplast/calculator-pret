@@ -1,0 +1,1203 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Calculator preț</title>
+<meta name="theme-color" content="#0d6573" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1619" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Calculator preț">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<style>
+:root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+img{max-width:100%}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<style>
+.auth{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center;
+  padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+.auth form,.auth .box{width:100%;max-width:360px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:24px;display:flex;flex-direction:column;gap:14px}
+.auth .logo{display:flex;height:10px;border-radius:3px;overflow:hidden}
+.auth .logo i{flex:1}
+.auth h1{margin:0;font-size:20px}
+.auth p{margin:0;color:var(--muted);font-size:13px}
+.auth .err{color:var(--bad);font-size:13px}
+.auth .ok{color:var(--accent);font-size:13px}
+.auth .link{background:none;border:0;color:var(--accent);padding:0;cursor:pointer;font:inherit;font-size:13px;text-align:left}
+.userbox{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+</style>
+<div id="auth" class="auth">
+  <div class="box" id="auth-wait"><p>Se pornește…</p></div>
+  <form id="auth-login" hidden>
+    <div class="logo" aria-hidden="true"><i style="background:var(--l1);flex:3"></i><i style="background:var(--l2);flex:1"></i><i style="background:var(--l3);flex:5"></i></div>
+    <h1>Calculator preț</h1>
+    <p>Intrați cu contul primit pe email.</p>
+    <label class="f" for="auth-email">Email<input id="auth-email" type="email" autocomplete="username" required></label>
+    <label class="f" for="auth-pass">Parolă<input id="auth-pass" type="password" autocomplete="current-password" required></label>
+    <div class="err" id="auth-err" role="alert"></div>
+    <button class="btn primary" type="submit">Intră</button>
+    <button class="link" type="button" id="auth-forgot">Am uitat parola</button>
+  </form>
+  <form id="auth-setpass" hidden>
+    <h1>Setați parola</h1>
+    <p>Alegeți parola cu care veți intra de acum înainte (minim 8 caractere).</p>
+    <label class="f" for="auth-new">Parolă nouă<input id="auth-new" type="password" autocomplete="new-password" minlength="8" required></label>
+    <div class="err" id="auth-err2" role="alert"></div>
+    <button class="btn primary" type="submit">Salvează parola</button>
+  </form>
+  <div class="box" id="auth-msg" hidden><h1 id="auth-msg-title"></h1><p id="auth-msg-text"></p><button class="btn" type="button" id="auth-msg-out">Ieșire din cont</button></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script>
+(() => {
+"use strict";
+const CFG = window.APP_CONFIG || {};
+const startHash = location.hash;
+const fromInvite = /type=(invite|recovery|signup|magiclink)/.test(startHash);
+let resolveDb, resolveUser;
+const dbP = new Promise(r => resolveDb = r), userP = new Promise(r => resolveUser = r);
+window.claude = { use: (name) => name === "db" ? dbP : name === "user" ? userP : Promise.resolve(null) };
+
+const $ = (id) => document.getElementById(id);
+const panes = ["auth-wait","auth-login","auth-setpass","auth-msg"];
+const show = (id) => { $("auth").hidden = !id; panes.forEach(p => $(p).hidden = p !== id); };
+const message = (title, text, canLogout) => { $("auth-msg-title").textContent = title; $("auth-msg-text").textContent = text; $("auth-msg-out").hidden = !canLogout; show("auth-msg"); };
+
+if (!CFG.supabaseUrl || !CFG.supabaseAnonKey || !window.supabase){
+  message("Configurare incompletă", "Lipsesc datele de conectare la baza de date (config.js) sau biblioteca nu s-a încărcat. Verificați conexiunea la internet.", false);
+  resolveDb(null); resolveUser(null); return;
+}
+const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+let started = false;
+
+function mapErr(e){
+  const code = e && (e.code === "42501" || /row-level security|permission/i.test(e.message||"")) ? "invalid_argument" : "unavailable";
+  return { code, message: (e && e.message) || "eroare" };
+}
+function makeDb(){
+  const cache = new Map(), subs = new Set(); let loaded = false;
+  const coll = (c) => { if (!cache.has(c)) cache.set(c, new Map()); return cache.get(c); };
+  const notify = () => subs.forEach(f => { try { f(); } catch(e){ console.error(e); } });
+  const split = (path) => { const i = path.lastIndexOf("/"); return [path.slice(0,i), path.slice(i+1)]; };
+  const snapDoc = (c,id) => { const d = coll(c).get(id); return { id, exists: d !== undefined, data: () => d, metadata: { fromCache: false, hasPendingWrites: false } }; };
+  const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+  const docRef = (path) => { const [c,id] = split(path); return {
+    id, path,
+    get: async () => snapDoc(c,id),
+    set: async (data) => {
+      coll(c).set(id, JSON.parse(JSON.stringify(data))); notify();
+      const { error } = await sb.from("docs").upsert({ collection:c, id, data, updated_at: new Date().toISOString() });
+      if (error) throw mapErr(error);
+    },
+    update: async (data) => docRef(path).set({ ...(coll(c).get(id) || {}), ...data }),
+    delete: async () => {
+      coll(c).delete(id); notify();
+      const { error } = await sb.from("docs").delete().eq("collection", c).eq("id", id);
+      if (error) throw mapErr(error);
+    },
+    onSnapshot(next){ const f = () => { if (loaded) next(snapDoc(c,id)); }; subs.add(f); f(); return () => subs.delete(f); }
+  }; };
+  async function load(){
+    for (let from = 0;; from += 1000){
+      const { data, error } = await sb.from("docs").select("collection,id,data").range(from, from + 999);
+      if (error) throw mapErr(error);
+      data.forEach(r => coll(r.collection).set(r.id, r.data));
+      if (data.length < 1000) break;
+    }
+    loaded = true; notify();
+    sb.channel("docs-live").on("postgres_changes", { event: "*", schema: "public", table: "docs" }, (p) => {
+      if (p.eventType === "DELETE"){ if (p.old && p.old.collection) coll(p.old.collection).delete(p.old.id); }
+      else if (p.new) coll(p.new.collection).set(p.new.id, p.new.data);
+      notify();
+    }).subscribe();
+    // fallback refresh when the tab comes back (phones pause live updates in the background)
+    document.addEventListener("visibilitychange", async () => {
+      if (document.visibilityState !== "visible") return;
+      const { data, error } = await sb.from("docs").select("collection,id,data");
+      if (error || !data) return;
+      cache.clear(); data.forEach(r => coll(r.collection).set(r.id, r.data)); notify();
+    });
+  }
+  return {
+    load,
+    doc: docRef,
+    collection: (c) => ({
+      path: c,
+      doc: (id) => docRef(c + "/" + (id || newId())),
+      onSnapshot(next){
+        const f = () => { if (!loaded) return; const docs = [...coll(c).keys()].map(id => snapDoc(c,id));
+          next({ docs, size: docs.length, empty: !docs.length, metadata: { fromCache: false, hasPendingWrites: false }, docChanges: () => [] }); };
+        subs.add(f); f(); return () => subs.delete(f);
+      }
+    })
+  };
+}
+
+async function start(session){
+  if (started) return; started = true;
+  show("auth-wait");
+  const { data: m } = await sb.from("members").select("role").eq("user_id", session.user.id).maybeSingle();
+  const role = m && m.role;
+  if (!role){ started = false; message("Fără acces", "Contul " + session.user.email + " nu are încă acces la calculator. Cereți administratorului să vă adauge.", true); return; }
+  const db = makeDb();
+  try { await db.load(); }
+  catch(e){ started = false; message("Nu se pot încărca datele", "Verificați conexiunea la internet și reîncărcați pagina.", true); return; }
+  const canWrite = role === "editor" || role === "admin";
+  resolveUser({
+    can: async (k) => k === "data.write" ? canWrite : null,
+    canEdit: async () => role === "admin",
+    isOwner: async () => role === "admin",
+    id: async () => session.user.id
+  });
+  resolveDb(db);
+  show(null);
+  const box = document.createElement("div"); box.className = "userbox";
+  const em = document.createElement("span"); em.textContent = session.user.email + (canWrite ? "" : " · doar vizualizare");
+  const out = document.createElement("button"); out.className = "btn ghost"; out.type = "button"; out.textContent = "Ieșire";
+  out.addEventListener("click", async () => { await sb.auth.signOut(); location.replace(location.pathname); });
+  box.append(em, out);
+  const bar = document.querySelector("header.bar"); if (bar) bar.append(box);
+}
+
+$("auth-login").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("auth-err").textContent = "";
+  const { data, error } = await sb.auth.signInWithPassword({ email: $("auth-email").value.trim(), password: $("auth-pass").value });
+  if (error){ $("auth-err").textContent = /invalid/i.test(error.message) ? "Email sau parolă greșită." : "Nu s-a putut face autentificarea. Încercați din nou."; return; }
+  start(data.session);
+});
+$("auth-forgot").addEventListener("click", async () => {
+  const email = $("auth-email").value.trim();
+  if (!email){ $("auth-err").textContent = "Scrieți emailul, apoi apăsați „Am uitat parola”."; return; }
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  $("auth-err").textContent = error ? "Nu s-a putut trimite emailul. Încercați mai târziu." : "V-am trimis pe email un link pentru parolă nouă.";
+});
+$("auth-setpass").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("auth-err2").textContent = "";
+  const { error } = await sb.auth.updateUser({ password: $("auth-new").value });
+  if (error){ $("auth-err2").textContent = "Parola nu a fost acceptată (minim 8 caractere). Încercați alta."; return; }
+  history.replaceState(null, "", location.pathname);
+  const { data } = await sb.auth.getSession(); start(data.session);
+});
+$("auth-msg-out").addEventListener("click", async () => { await sb.auth.signOut(); location.replace(location.pathname); });
+
+sb.auth.onAuthStateChange((ev) => { if (ev === "PASSWORD_RECOVERY") show("auth-setpass"); });
+(async () => {
+  const { data } = await sb.auth.getSession();
+  if (data.session && fromInvite) show("auth-setpass");
+  else if (data.session) start(data.session);
+  else show("auth-login");
+})();
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+})();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: app bar with two tabs; Calculator = product list | layer editor | live price sheet; Materiale = editable library table */
+:root{
+  --bg:#eef2f3; --surface:#ffffff; --sunk:#f6f8f9; --ink:#14212b; --muted:#566874; --line:#d3dce1;
+  --accent:#0d6573; --accent-soft:#dcecef; --accent-ink:#ffffff; --warn:#a85a00; --warn-soft:#fbefdc; --bad:#b3261e;
+  --l1:#2f7f8f; --l2:#c9893a; --l3:#6b7fb8; --l4:#8aa64a; --l5:#b0607a; --l6:#4f9e86; --l7:#9b7bc4; --l8:#7d8a94;
+  --font-ui:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-num:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Consolas,monospace;
+  --r:8px;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0f1619; --surface:#172126; --sunk:#121b1f; --ink:#e3ecef; --muted:#93a6b0; --line:#2a3a41;
+  --accent:#4fb6c4; --accent-soft:#183a40; --accent-ink:#06181c; --warn:#f0b05a; --warn-soft:#3a2c17; --bad:#ff8a80;
+  --l1:#4fb6c4; --l2:#e0a65a; --l3:#8ea0db; --l4:#a8c46a; --l5:#d6849e; --l6:#6cc2a8; --l7:#b89be0; --l8:#9aa7b1;
+  color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0f1619; --surface:#172126; --sunk:#121b1f; --ink:#e3ecef; --muted:#93a6b0; --line:#2a3a41;
+  --accent:#4fb6c4; --accent-soft:#183a40; --accent-ink:#06181c; --warn:#f0b05a; --warn-soft:#3a2c17; --bad:#ff8a80;
+  --l1:#4fb6c4; --l2:#e0a65a; --l3:#8ea0db; --l4:#a8c46a; --l5:#d6849e; --l6:#6cc2a8; --l7:#b89be0; --l8:#9aa7b1;
+  color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font-family:var(--font-ui);font-size:14px;line-height:1.45}
+.num,input[type=number],.mono{font-family:var(--font-num);font-variant-numeric:tabular-nums}
+.wrap{max-width:1280px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:16px 40px}
+header.bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;padding-block:4px 16px}
+.brand{display:flex;flex-direction:column}
+.brand h1{margin:0;font-size:20px;font-weight:700;letter-spacing:-.01em}
+.brand small{color:var(--muted);font-size:12px}
+.tabs{display:flex;gap:4px;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:3px}
+.tabs button{border:0;background:transparent;color:var(--muted);font:600 13px var(--font-ui);padding:7px 16px;border-radius:999px;cursor:pointer}
+.tabs button[aria-selected="true"]{background:var(--accent);color:var(--accent-ink)}
+.spacer{flex:1}
+.status{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px}
+.status select{font:500 12px var(--font-ui)}
+.note{background:var(--warn-soft);color:var(--warn);border-radius:var(--r);padding:10px 12px;font-size:13px;margin-bottom:12px}
+button,select,input,textarea{font:inherit;color:inherit}
+input,select,textarea{background:var(--sunk);border:1px solid var(--line);border-radius:6px;padding:7px 9px;min-width:0;width:100%}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input:disabled,select:disabled{opacity:.7}
+.btn{border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:7px 12px;cursor:pointer;font-weight:500;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--muted);padding:5px 8px}
+.btn.ghost:hover{color:var(--ink);border-color:var(--line)}
+.btn.danger{color:var(--bad)}
+.btn.armed{background:var(--bad);border-color:var(--bad);color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);font-weight:500}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);min-width:0}
+.panel>.hd{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.panel>.hd h2{margin:0;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600;flex:1}
+.panel>.bd{padding:14px}
+.calc{display:grid;grid-template-columns:230px minmax(0,1fr) 330px;gap:14px;align-items:start}
+@media (max-width:1100px){.calc{grid-template-columns:220px minmax(0,1fr)}.calc .sheet{grid-column:1/-1}}
+@media (max-width:720px){.calc{grid-template-columns:1fr}}
+.plist{list-style:none;margin:0;padding:6px;display:flex;flex-direction:column;gap:2px;max-height:70vh;overflow:auto}
+.plist button{width:100%;text-align:left;border:0;background:transparent;padding:8px 10px;border-radius:6px;cursor:pointer;display:flex;flex-direction:column;gap:1px}
+.plist button:hover{background:var(--sunk)}
+.plist button[aria-current="true"]{background:var(--accent-soft)}
+.plist .pn{font-weight:600}
+.plist .ps{font-size:12px;color:var(--muted);font-family:var(--font-num)}
+.search{padding:8px 8px 0}
+.empty{color:var(--muted);padding:18px 14px;font-size:13px}
+.empty strong{color:var(--ink)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.row>*{flex:1 1 140px;min-width:0}
+.pname{font-size:18px;font-weight:600;border:1px solid transparent;background:transparent;padding:4px 6px;margin-left:-6px}
+.pname:hover,.pname:focus{border-color:var(--line);background:var(--sunk)}
+.xsec{display:flex;height:34px;border-radius:5px;overflow:hidden;border:1px solid var(--line);margin:4px 0 6px}
+.xsec div{min-width:3px;display:flex;align-items:center;justify-content:center;color:#fff;font:500 11px var(--font-num);overflow:hidden;white-space:nowrap}
+.xcap{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.tbl-wrap{overflow-x:auto;margin-inline:-14px;padding-inline:14px}
+table{border-collapse:collapse;width:100%}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600;text-align:left;padding:6px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:5px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+td.r,th.r{text-align:right}
+tfoot td{font-weight:600;border-bottom:0}
+.sw{width:12px;height:12px;border-radius:3px;display:inline-block;vertical-align:middle}
+.layers td:first-child{width:34px;color:var(--muted);font-family:var(--font-num);font-size:12px;white-space:nowrap}
+.layers .mat{min-width:190px}
+.layers .th{width:100px}
+.acts{white-space:nowrap;width:1%}
+.sect{margin-top:18px}
+.sect h3{margin:0 0 8px;font-size:13px;font-weight:600}
+.hint{font-size:12px;color:var(--muted);margin:6px 0 0}
+.sheet .big{display:flex;flex-direction:column;gap:2px;padding:14px;background:var(--accent);color:var(--accent-ink);border-radius:var(--r) var(--r) 0 0}
+.sheet .big span{font-size:12px;text-transform:uppercase;letter-spacing:.06em;opacity:.85}
+.sheet .big b{font:500 30px var(--font-num);letter-spacing:-.02em}
+.sheet .big em{font-style:normal;font:400 13px var(--font-num);opacity:.9}
+.kv{display:grid;grid-template-columns:1fr auto;gap:0;margin:0}
+.kv dt,.kv dd{padding:7px 14px;border-bottom:1px solid var(--line);margin:0}
+.kv dt{color:var(--muted)}
+.kv dd{text-align:right;font-family:var(--font-num);font-variant-numeric:tabular-nums}
+.kv .tot{font-weight:700;color:var(--ink)}
+.kv .grp{grid-column:1/-1;background:var(--sunk);font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600;padding:6px 14px}
+.chip{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--warn-soft);color:var(--warn);font-weight:600;margin-left:6px;vertical-align:middle}
+.mats td input,.mats td select{min-width:80px}
+.mats td.nm input{min-width:180px}
+.mats .used{font-size:12px;color:var(--muted);white-space:nowrap}
+.imp{margin-bottom:14px;border-color:var(--accent)}
+.imp .steps{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+@media (max-width:720px){.imp .steps{grid-template-columns:1fr}}
+.drop{border:1.5px dashed var(--line);border-radius:var(--r);padding:16px;display:flex;flex-direction:column;gap:8px;align-items:flex-start;background:var(--sunk)}
+.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop textarea{font:12px var(--font-num);min-height:84px}
+.imp .preview{max-height:55vh;overflow:auto;border:1px solid var(--line);border-radius:6px;margin-top:10px}
+.imp .preview table{min-width:760px}
+.imp .preview thead th{position:sticky;top:0;background:var(--surface);z-index:1}
+.imp .preview td select{min-width:170px}
+.imp tr.skip td{color:var(--muted)}
+.up{color:var(--bad)} .down{color:var(--accent)}
+.summary{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+.summary .spacer{flex:1}
+.mbar{display:none}
+@media (max-width:720px){
+  .mbar:not([hidden]){display:flex;align-items:center;gap:12px;position:fixed;left:0;right:0;bottom:0;z-index:5;border:0;width:100%;text-align:left;cursor:pointer;
+    background:var(--accent);color:var(--accent-ink);font:inherit;
+    padding:10px max(16px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+  .mbar span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;opacity:.9}
+  .mbar b{font:500 17px var(--font-num)}
+  body.has-mbar .wrap{padding-bottom:84px}
+  body.has-mbar .toast{bottom:calc(70px + env(safe-area-inset-bottom,0px))}
+  .plist{max-height:38vh}
+}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:6px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+@media (prefers-reduced-motion:reduce){.toast{transition:none}}
+</style>
+
+<div class="wrap">
+  <header class="bar">
+    <div class="brand"><h1>Calculator preț produs</h1><small>Structuri multistrat · materiale, grosimi, cost și preț de vânzare</small></div>
+    <div class="tabs" role="tablist">
+      <button id="tab-calc" role="tab" aria-selected="true">Calculator</button>
+      <button id="tab-mat" role="tab" aria-selected="false">Materiale</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="status"><label for="currency">Monedă</label><select id="currency" style="width:auto"><option value="lei">lei</option><option value="EUR">EUR</option><option value="USD">USD</option></select><span id="save-status">Se încarcă datele…</span></div>
+  </header>
+  <div id="notice" class="note" hidden></div>
+  <main id="view-calc" class="calc"></main>
+  <main id="view-mat" hidden></main>
+</div>
+<button id="mbar" class="mbar" type="button" hidden aria-label="Vezi detaliile prețului"><span id="mbar-name"></span><b id="mbar-price"></b></button>
+<div id="toast" class="toast" role="status"></div>
+
+<script>
+(() => {
+"use strict";
+const LAYER_COLORS = ["--l1","--l2","--l3","--l4","--l5","--l6","--l7","--l8"];
+const S = { db:null, materials:new Map(), accessories:new Map(), products:new Map(), currency:"lei", sel:null, tab:"calc",
+  loadedM:false, loadedP:false, canWrite:true, filter:"" };
+let draft = null; // local copy of selected product being edited
+
+// ---------- helpers ----------
+function h(tag, props, ...kids){
+  const el = document.createElement(tag);
+  if (props) for (const [k,v] of Object.entries(props)){
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "style") el.setAttribute("style", v);
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "value") el.value = v;
+    else if (k === "text") el.textContent = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()){ if (c == null || c === false) continue; el.append(c.nodeType ? c : document.createTextNode(String(c))); }
+  return el;
+}
+const nf = (d) => new Intl.NumberFormat("ro-RO",{minimumFractionDigits:d,maximumFractionDigits:d});
+const F = {0:nf(0),1:nf(1),2:nf(2),3:nf(3),4:nf(4)};
+const fmt = (v,d=2) => Number.isFinite(v) ? F[d].format(v) : "–";
+const num = (v) => { const n = parseFloat(String(v).replace(",", ".")); return Number.isFinite(n) ? n : 0; };
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : (Date.now().toString(36)+Math.random().toString(36).slice(2)));
+const cur = () => S.currency;
+const $ = (id) => document.getElementById(id);
+let toastT; function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove("on"),2200); }
+function notice(msg){ const n=$("notice"); n.textContent=msg||""; n.hidden=!msg; }
+function status(msg){ $("save-status").textContent = msg; }
+function armDelete(btn, label, fn){
+  // two-click confirmation
+  btn.addEventListener("click", () => {
+    if (btn.classList.contains("armed")) { fn(); return; }
+    btn.classList.add("armed"); const old = btn.textContent; btn.textContent = label;
+    setTimeout(() => { btn.classList.remove("armed"); btn.textContent = old; }, 3000);
+  });
+  return btn;
+}
+function sortedMaterials(){ return [...S.materials.entries()].sort((a,b)=>String(a[1].name||"").localeCompare(String(b[1].name||""),"ro")); }
+
+// ---------- saving: one write at a time per doc, debounced ----------
+const savers = new Map();
+function scheduleSave(path, getData, delay=600){
+  if (!S.db || !S.canWrite) return;
+  let s = savers.get(path); if (!s){ s={timer:null,busy:false,again:false,getData}; savers.set(path,s); }
+  s.getData = getData; clearTimeout(s.timer); status("Modificări nesalvate…");
+  s.timer = setTimeout(() => { s.timer=null; flush(path); }, delay);
+}
+async function flush(path){
+  const s = savers.get(path); if (!s) return;
+  if (s.busy){ s.again = true; return; }
+  s.busy = true; status("Se salvează…");
+  try { await S.db.doc(path).set(s.getData()); status("Salvat"); }
+  catch(e){ writeError(e); }
+  s.busy = false;
+  if (s.again){ s.again=false; flush(path); }
+}
+function isPending(path){ const s=savers.get(path); return !!(s && (s.timer || s.busy)); }
+function writeError(e){
+  const c = e && e.code;
+  if (c === "invalid_argument" && !S.canWriteKnown){ S.canWrite=false; notice("Aveți acces doar pentru vizualizare. Modificările nu se salvează."); renderAll(); }
+  else if (c === "quota_exceeded") notice("Spațiul de date este plin. Ștergeți produse sau materiale vechi și încercați din nou.");
+  else status("Nu s-a putut salva. Verificați conexiunea și încercați din nou.");
+}
+async function delDoc(path){ if (!S.db) return; try { await S.db.doc(path).delete(); toast("Șters"); } catch(e){ writeError(e); } }
+
+// ---------- calculation ----------
+function calc(p){
+  const rows = []; let thick=0, gsm=0, matM2=0, missing=0;
+  (p.layers||[]).forEach((l,i) => {
+    const m = S.materials.get(l.materialId); const t = num(l.thickness);
+    if (!m){ missing++; rows.push({i,t,g:0,c:0,m:null}); thick+=t; return; }
+    const g = t * num(m.density);                       // µm × g/cm³ = g/m²
+    const c = m.priceUnit === "m2" ? num(m.price) : g/1000 * num(m.price); // cost / m²
+    thick+=t; gsm+=g; matM2+=c; rows.push({i,t,g,c,m});
+  });
+  const kgM2 = gsm/1000;
+  const waste = num(p.wastePct)/100, markup = num(p.markupPct)/100;
+  const matWasteM2 = matM2*(1+waste);
+  const procM2 = num(p.processingPerKg)*kgM2 + num(p.processingPerM2);
+  const costM2 = matWasteM2 + procM2;
+  const priceM2 = costM2*(1+markup);
+  const perKg = (v) => kgM2 > 0 ? v/kgM2 : NaN;
+  const area = num(p.widthMm)/1000 * num(p.lengthM);
+  let bag = null;
+  if (p.type === "punga"){
+    const b = p.bag || {}; const W=num(b.w), H=num(b.h), fl=num(b.flap), hd=num(b.header), gs=num(b.gSide), gb=num(b.gBottom);
+    const A = (2*(W+gs)*(H+hd) + W*fl + W*gb) / 1e6;            // m² film per bag
+    const kgBag = A*kgM2, matBag = A*matWasteM2, procBag = A*procM2;
+    let accBag = 0;
+    const accRows = (p.acc||[]).map(a => {
+      const x = S.accessories.get(a.accId); const qty = num(a.qty);
+      if (!x) return {x:null,q:0,c:0};
+      const q = x.unit==="m" ? qty*W/1000 : x.unit==="m2" ? qty*A : qty;
+      const c = q*num(x.price); accBag += c; return {x,q,c};
+    });
+    const confBag = num(p.bagProcPer1000)/1000;
+    const costBag = matBag + procBag + accBag + confBag;
+    const priceBag = costBag*(1+markup);
+    bag = {A,kgBag,matBag,procBag,accBag,accRows,confBag,costBag,priceBag,
+      pcsKg: kgBag>0?1/kgBag:NaN, priceKgBag: kgBag>0?priceBag/kgBag:NaN, costKgBag: kgBag>0?costBag/kgBag:NaN};
+  }
+  return { bag, rows, thick, gsm, kgM2, matM2, matWasteM2, procM2, costM2, priceM2, missing,
+    matKg:perKg(matM2), costKg:perKg(costM2), priceKg:perKg(priceM2), profitM2: priceM2-costM2,
+    area, rollKg: area*kgM2, rollCost: area*costM2, rollPrice: area*priceM2, m2PerKg: kgM2>0?1/kgM2:NaN };
+}
+
+// ---------- product helpers ----------
+function blankProduct(){
+  return { name:"Produs nou", type:"folie", layers:[{id:uid(),materialId:"",thickness:20}], wastePct:5, processingPerKg:0, processingPerM2:0,
+    markupPct:20, widthMm:1000, lengthM:1000, notes:"", updatedAt:new Date().toISOString() };
+}
+function saveDraft(){
+  if (!draft || !S.sel) return;
+  draft.updatedAt = new Date().toISOString();
+  S.products.set(S.sel, structuredClone(draft));
+  const id = S.sel, snap = structuredClone(draft);
+  scheduleSave("products/"+id, () => snap);
+  renderSheet(); renderList(); renderXsec(); renderLayerFigures(); renderAccFigures();
+}
+function renderAccFigures(){
+  if (!draft || !refs.accCells) return;
+  const r = calc(draft); if (!r.bag) return;
+  r.bag.accRows.forEach((row,i)=>{ const c = refs.accCells[i]; if (!c) return;
+    c.q.textContent = row.x ? `${fmt(row.q, row.x.unit==="buc"?0:3)} ${row.x.unit==="m"?"m":row.x.unit==="m2"?"m²":"buc"}` : "–";
+    c.c.textContent = row.x ? fmt(row.c*1000,2) : "–"; });
+  if (refs.bagArea) refs.bagArea.textContent = `Film pe pungă: ${fmt(r.bag.A*1e4,1)} cm² · ${fmt(r.bag.kgBag*1000,2)} g`;
+}
+function sortedAccessories(){ return [...S.accessories.entries()].sort((a,b)=>String(a[1].name||"").localeCompare(String(b[1].name||""),"ro")); }
+const UNIT_LABEL = {m:"m liniar (× lățimea pungii)", buc:"bucată", m2:"m² (× suprafața pungii)"};
+async function newProduct(copyFrom){
+  if (!S.canWrite) return;
+  const id = uid();
+  const p = copyFrom ? {...structuredClone(copyFrom), name:(copyFrom.name||"Produs")+" (copie)"} : blankProduct();
+  if (!copyFrom){ const first = sortedMaterials()[0]; if (first) p.layers[0].materialId = first[0]; }
+  p.updatedAt = new Date().toISOString();
+  S.products.set(id, p); select(id);
+  scheduleSave("products/"+id, () => structuredClone(p), 0);
+}
+function select(id){ S.sel = id; draft = id && S.products.has(id) ? structuredClone(S.products.get(id)) : null; renderCalc(); }
+
+// ---------- render: calculator ----------
+let refs = {};
+function renderCalc(){
+  const root = $("view-calc"); root.replaceChildren();
+  refs = {};
+  // list
+  const listPanel = h("section",{class:"panel"},
+    h("div",{class:"hd"}, h("h2",{text:"Produse"}), h("button",{class:"btn primary",onclick:()=>newProduct(),disabled:!S.canWrite||!S.db},"+ Nou")),
+    h("div",{class:"search"}, h("input",{id:"psearch",type:"search",placeholder:"Caută produs…",value:S.filter,"aria-label":"Caută produs",
+      oninput:(e)=>{S.filter=e.target.value; renderList();}})),
+    refs.list = h("ul",{class:"plist"}));
+  root.append(listPanel);
+  // editor
+  const ed = h("section",{class:"panel"}); refs.editor = ed; root.append(ed);
+  const sheet = h("section",{class:"panel sheet"}); refs.sheet = sheet; root.append(sheet);
+  renderList(); renderEditor(); renderSheet();
+}
+function renderList(){
+  const ul = refs.list; if (!ul) return; ul.replaceChildren();
+  if (!S.loadedP){ ul.append(h("li",{class:"empty",text:"Se încarcă produsele…"})); return; }
+  const q = S.filter.trim().toLowerCase();
+  const items = [...S.products.entries()].filter(([,p])=>!q||String(p.name||"").toLowerCase().includes(q))
+    .sort((a,b)=>String(a[1].name||"").localeCompare(String(b[1].name||""),"ro"));
+  if (!items.length){ ul.append(h("li",{class:"empty"}, q ? "Niciun produs găsit." : h("span",null,h("strong",null,"Niciun produs încă."), " Apăsați „+ Nou” pentru prima rețetă."))); return; }
+  for (const [id,p] of items){
+    const r = calc(id===S.sel && draft ? draft : p);
+    ul.append(h("li",null, h("button",{"aria-current":id===S.sel?"true":"false",onclick:()=>select(id)},
+      h("span",{class:"pn",text:p.name||"Fără nume"}),
+      h("span",{class:"ps",text: r.bag
+        ? `pungă · ${fmt(r.thick,0)} µm · ${fmt(r.bag.priceBag*1000,2)} ${cur()}/1000 buc`
+        : `${(p.layers||[]).length} str · ${fmt(r.thick,0)} µm · ${fmt(r.priceKg,2)} ${cur()}/kg`}))));
+  }
+}
+function field(label, key, unit, step="any"){
+  const inp = h("input",{type:"number",step,min:"0",inputmode:"decimal",value:draft[key] ?? "",disabled:!S.canWrite,id:"f-"+key,
+    oninput:(e)=>{ draft[key] = e.target.value===""? "" : num(e.target.value); saveDraft(); }});
+  return h("label",{class:"f",for:"f-"+key}, unit ? `${label} (${unit})` : label, inp);
+}
+function renderEditor(){
+  const ed = refs.editor; ed.replaceChildren();
+  if (!S.loadedP || !S.loadedM){ ed.append(h("div",{class:"empty",text:"Se încarcă…"})); return; }
+  if (!draft){
+    ed.append(h("div",{class:"hd"},h("h2",{text:"Structură"})),
+      h("div",{class:"empty"}, S.materials.size===0
+        ? h("span",null,h("strong",null,"Începeți cu materialele. "),"Adăugați în tabul „Materiale” fiecare material cu densitatea și prețul lui, apoi creați un produs.")
+        : h("span",null,h("strong",null,"Alegeți un produs din listă "),"sau creați unul nou cu „+ Nou”.")));
+    return;
+  }
+  const id = S.sel;
+  ed.append(h("div",{class:"hd"},
+    h("input",{class:"pname",value:draft.name,"aria-label":"Nume produs",disabled:!S.canWrite,id:"f-name",
+      oninput:(e)=>{draft.name=e.target.value; saveDraft();}}),
+    h("button",{class:"btn ghost",onclick:()=>newProduct(draft),disabled:!S.canWrite,title:"Creează o copie a acestui produs"},"Duplică"),
+    S.canWrite ? armDelete(h("button",{class:"btn ghost danger"},"Șterge"),"Confirmă ștergerea",()=>{
+      S.products.delete(id); delDoc("products/"+id); select(null); }) : null));
+  const bd = h("div",{class:"bd"}); ed.append(bd);
+
+  // product type
+  const setType = (t) => { if (draft.type===t) return; draft.type=t;
+    if (t==="punga"){ draft.bag = draft.bag || {w:200,h:300,flap:0,header:0,gSide:0,gBottom:0}; draft.acc = draft.acc || []; if (draft.bagProcPer1000==null) draft.bagProcPer1000 = 0; }
+    saveDraft(); renderEditor(); };
+  const isBag = draft.type === "punga";
+  bd.append(h("div",{class:"tabs",role:"radiogroup","aria-label":"Tip produs",style:"display:inline-flex;margin-bottom:14px"},
+    h("button",{role:"radio","aria-selected":String(!isBag),"aria-checked":String(!isBag),disabled:!S.canWrite,onclick:()=>setType("folie")},"Folie / rolă"),
+    h("button",{role:"radio","aria-selected":String(isBag),"aria-checked":String(isBag),disabled:!S.canWrite,onclick:()=>setType("punga")},"Pungă / sac")));
+
+  // cross-section
+  bd.append(h("div",{class:"xcap"},h("span",{text:"Secțiune transversală · exterior"}),h("span",{text:"interior"})));
+  refs.xsec = h("div",{class:"xsec","aria-hidden":"true"}); bd.append(refs.xsec); renderXsec();
+
+  // layers table
+  const tb = h("tbody"); refs.layerRows = [];
+  draft.layers.forEach((l, i) => {
+    const color = `var(${LAYER_COLORS[i%LAYER_COLORS.length]})`;
+    const sel = h("select",{class:"mat","aria-label":`Material strat ${i+1}`,disabled:!S.canWrite,id:"f-mat-"+l.id,
+      onchange:(e)=>{ l.materialId=e.target.value; saveDraft(); }},
+      h("option",{value:""},"— alegeți materialul —"),
+      sortedMaterials().map(([mid,m]) => { const o=h("option",{value:mid},`${m.name} · ${fmt(num(m.density),3)} g/cm³ · ${fmt(num(m.price),2)} ${cur()}/${m.priceUnit==="m2"?"m²":"kg"}`); if(mid===l.materialId) o.selected=true; return o; }));
+    if (l.materialId && !S.materials.has(l.materialId)) sel.prepend(h("option",{value:l.materialId,selected:true},"⚠ material șters"));
+    const th = h("input",{type:"number",class:"th",min:"0",step:"any",inputmode:"decimal",value:l.thickness,"aria-label":`Grosime strat ${i+1} în µm`,disabled:!S.canWrite,id:"f-th-"+l.id,
+      oninput:(e)=>{ l.thickness = e.target.value===""? "" : num(e.target.value); saveDraft(); }});
+    const g = h("td",{class:"r num"}), c = h("td",{class:"r num"});
+    refs.layerRows.push({g,c});
+    const move = (d) => { const j=i+d; if (j<0||j>=draft.layers.length) return; [draft.layers[i],draft.layers[j]]=[draft.layers[j],draft.layers[i]]; saveDraft(); renderEditor(); };
+    tb.append(h("tr",null,
+      h("td",null,h("span",{class:"sw",style:`background:${color}`}), " ", String(i+1)),
+      h("td",null,sel), h("td",null,th), g, c,
+      h("td",{class:"acts"},
+        h("button",{class:"btn ghost",title:"Mută mai sus","aria-label":"Mută mai sus",disabled:!S.canWrite||i===0,onclick:()=>move(-1)},"↑"),
+        h("button",{class:"btn ghost",title:"Mută mai jos","aria-label":"Mută mai jos",disabled:!S.canWrite||i===draft.layers.length-1,onclick:()=>move(1)},"↓"),
+        h("button",{class:"btn ghost danger",title:"Elimină stratul","aria-label":"Elimină stratul",disabled:!S.canWrite||draft.layers.length<2,
+          onclick:()=>{ draft.layers.splice(i,1); saveDraft(); renderEditor(); }},"✕"))));
+  });
+  refs.foot = {t:h("td",{class:"r num"}),g:h("td",{class:"r num"}),c:h("td",{class:"r num"})};
+  bd.append(h("div",{class:"tbl-wrap"}, h("table",{class:"layers"},
+    h("thead",null,h("tr",null,h("th",null,"#"),h("th",null,"Material"),h("th",null,"Grosime ",h("span",{style:"text-transform:none"},"(µm)")),h("th",{class:"r"},"Gramaj ",h("span",{style:"text-transform:none"},"(g/m²)")),h("th",{class:"r"},`Cost ${cur()}/m²`),h("th",null,""))),
+    tb,
+    h("tfoot",null,h("tr",null,h("td",null,""),h("td",null,"Total"),refs.foot.t,refs.foot.g,refs.foot.c,h("td",null,""))))));
+  bd.append(h("div",{class:"row",style:"margin-top:10px"},
+    h("div",{style:"flex:0 0 auto"},h("button",{class:"btn",disabled:!S.canWrite,onclick:()=>{
+      const last = draft.layers[draft.layers.length-1];
+      draft.layers.push({id:uid(),materialId:last?last.materialId:"",thickness:last?last.thickness:20}); saveDraft(); renderEditor();
+      const n = draft.layers[draft.layers.length-1]; const el=$("f-th-"+n.id); if (el) el.focus(); }},"+ Adaugă strat"))));
+  renderLayerFigures();
+
+  // costs
+  bd.append(h("div",{class:"sect"}, h("h3",{text:"Costuri și adaos"}),
+    h("div",{class:"row"},
+      field("Pierderi tehnologice","wastePct","%"),
+      field("Cost prelucrare",  "processingPerKg", `${cur()}/kg`),
+      field("Alte costuri", "processingPerM2", `${cur()}/m²`),
+      field("Adaos comercial","markupPct","%")),
+    h("p",{class:"hint",text:"Pierderile măresc doar costul materialelor. Prelucrarea (energie, manoperă, amortizare) se adaugă pe kg de produs; „Alte costuri” pe m² (de ex. imprimare, ambalare). Adaosul se aplică la costul total."})));
+  if (!isBag) bd.append(h("div",{class:"sect"}, h("h3",{text:"Dimensiune rolă (opțional)"}),
+    h("div",{class:"row"}, field("Lățime","widthMm","mm"), field("Lungime","lengthM","m"))));
+  else {
+    const bf = (label, key) => h("label",{class:"f",for:"b-"+key}, label+" (mm)",
+      h("input",{type:"number",step:"any",min:"0",inputmode:"decimal",id:"b-"+key,value:draft.bag[key] ?? "",disabled:!S.canWrite,
+        oninput:(e)=>{ draft.bag[key] = e.target.value===""? "" : num(e.target.value); saveDraft(); }}));
+    refs.bagArea = h("p",{class:"hint mono"});
+    bd.append(h("div",{class:"sect"}, h("h3",{text:"Dimensiuni pungă"}),
+      h("div",{class:"row"}, bf("Lățime","w"), bf("Înălțime","h"), bf("Clapă","flap")),
+      h("div",{class:"row",style:"margin-top:10px"}, bf("Header","header"), bf("Pliu lateral, fiecare parte","gSide"), bf("Pliu fund","gBottom")),
+      refs.bagArea,
+      h("p",{class:"hint",text:"Film = 2 × (lățime + pliu lateral) × (înălțime + header) + lățime × (clapă + pliu fund). Clapa e pe o singură față. Exemplu: 700(2*150)1100 → lățime 700, pliu lateral 150, înălțime 1100."})));
+
+    // accessories
+    const tb = h("tbody"); refs.accCells = [];
+    const accs = sortedAccessories();
+    draft.acc.forEach((a,i)=>{
+      const sel = h("select",{"aria-label":`Accesoriu ${i+1}`,disabled:!S.canWrite,id:"a-sel-"+a.id,onchange:(e)=>{ a.accId=e.target.value; saveDraft(); renderEditor(); }},
+        h("option",{value:""},"— alegeți —"), accs.map(([id,x])=>h("option",{value:id},`${x.name} · ${fmt(num(x.price),3)} ${cur()}/${x.unit==="m2"?"m²":x.unit}`)));
+      sel.value = a.accId || "";
+      const x = S.accessories.get(a.accId);
+      const qty = h("input",{type:"number",min:"0",step:"any",inputmode:"decimal",value:a.qty,style:"width:80px","aria-label":"Cantitate",disabled:!S.canWrite,id:"a-q-"+a.id,
+        oninput:(e)=>{ a.qty = e.target.value===""? "" : num(e.target.value); saveDraft(); }});
+      const q = h("td",{class:"r num"}), c = h("td",{class:"r num"}); refs.accCells.push({q,c});
+      tb.append(h("tr",null, h("td",null,sel), h("td",null,qty, h("div",{class:"hint",style:"margin:2px 0 0",text: x ? (x.unit==="m"?"benzi":x.unit==="m2"?"× suprafața":"buc") : ""})), q, c,
+        h("td",{class:"acts"}, h("button",{class:"btn ghost danger","aria-label":"Elimină accesoriul",disabled:!S.canWrite,onclick:()=>{ draft.acc.splice(i,1); saveDraft(); renderEditor(); }},"✕"))));
+    });
+    if (!draft.acc.length) tb.append(h("tr",null,h("td",{colspan:"5",class:"hint",text: accs.length ? "Fără accesorii. Adăugați bandă adezivă, ziplock, găuri, perforare…" : "Definiți întâi accesoriile în tabul „Materiale” (bandă adezivă, ziplock, găuri, perforare)."})));
+    bd.append(h("div",{class:"sect"}, h("h3",{text:"Accesorii și operații"}),
+      h("div",{class:"tbl-wrap"}, h("table",null,
+        h("thead",null,h("tr",null,h("th",null,"Accesoriu / operație"),h("th",null,"Cantitate"),h("th",{class:"r"},"Consum / buc"),h("th",{class:"r"},`${cur()}/1000 buc`),h("th",null,""))), tb)),
+      h("div",{class:"row",style:"margin-top:10px"},
+        h("div",{style:"flex:0 0 auto"}, h("button",{class:"btn",disabled:!S.canWrite||!accs.length,onclick:()=>{ draft.acc.push({id:uid(),accId:"",qty:1}); saveDraft(); renderEditor(); }},"+ Adaugă accesoriu")),
+        field("Confecționare pungă","bagProcPer1000",`${cur()}/1000 buc`)),
+      h("p",{class:"hint",text:"Bandă adezivă și ziplock se calculează pe lățimea pungii (cantitate = numărul de benzi). Găurile se trec pe bucată. Perforarea se trece pe m² de pungă. Confecționarea include sudura și tăierea."})));
+  }
+  bd.append(h("div",{class:"sect"}, h("label",{class:"f",for:"f-notes"},"Observații",
+    h("textarea",{id:"f-notes",rows:"2",disabled:!S.canWrite,oninput:(e)=>{draft.notes=e.target.value; saveDraft();}}, draft.notes||""))));
+  renderAccFigures();
+}
+function renderXsec(){
+  const x = refs.xsec; if (!x || !draft) return; x.replaceChildren();
+  const tot = draft.layers.reduce((s,l)=>s+num(l.thickness),0) || 1;
+  draft.layers.forEach((l,i)=>{
+    const m = S.materials.get(l.materialId); const t=num(l.thickness);
+    const d = h("div",{style:`flex:${Math.max(t,0.0001)/tot} 1 0;background:var(${LAYER_COLORS[i%LAYER_COLORS.length]})`,title:`${i+1}. ${m?m.name:"?"} · ${fmt(t,1)} µm`});
+    if (t/tot > 0.09) d.textContent = `${fmt(t,t<10?1:0)}`;
+    x.append(d);
+  });
+}
+function renderLayerFigures(){
+  if (!draft || !refs.layerRows) return;
+  const r = calc(draft);
+  r.rows.forEach((row,i)=>{ const L = refs.layerRows[i]; if (!L) return;
+    L.g.textContent = row.m ? fmt(row.g,2) : "–"; L.c.textContent = row.m ? fmt(row.c,4) : "–"; });
+  refs.foot.t.textContent = fmt(r.thick,1) + " µm"; refs.foot.g.textContent = fmt(r.gsm,2); refs.foot.c.textContent = fmt(r.matM2,4);
+}
+function renderMbar(){
+  const bar = $("mbar"); if (!bar) return;
+  const show = S.tab==="calc" && !!draft;
+  bar.hidden = !show; document.body.classList.toggle("has-mbar", show);
+  if (!show) return;
+  const r = calc(draft), c = cur();
+  $("mbar-name").textContent = draft.name || "Produs";
+  $("mbar-price").textContent = r.bag ? `${fmt(r.bag.priceBag*1000,2)} ${c}/1000 buc` : `${fmt(r.priceKg,2)} ${c}/kg`;
+}
+function renderSheet(){
+  renderMbar();
+  const s = refs.sheet; if (!s) return; s.replaceChildren();
+  if (!draft){ s.append(h("div",{class:"hd"},h("h2",{text:"Preț"})),h("div",{class:"empty",text:"Prețul apare aici după ce alegeți sau creați un produs."})); return; }
+  const r = calc(draft), c = cur();
+  if (r.bag){ renderBagSheet(s, r, c); return; }
+  s.append(h("div",{class:"big"}, h("span",{text:"Preț de vânzare"}),
+    h("b",{text:`${fmt(r.priceKg,2)} ${c}/kg`}), h("em",{text:`${fmt(r.priceM2,4)} ${c}/m² · ${fmt(r.priceM2*1000,2)} ${c}/1000 m²`})));
+  const dl = h("dl",{class:"kv"});
+  const add = (k,v,cls) => dl.append(h("dt",{class:cls},k), h("dd",{class:cls},v));
+  const grp = (t) => dl.append(h("dt",{class:"grp",text:t}));
+  if (r.missing) dl.append(h("dt",{class:"grp",style:"color:var(--warn)",text:`${r.missing} strat(uri) fără material — calculul e incomplet`}));
+  grp("Structură");
+  add("Grosime totală", `${fmt(r.thick,1)} µm`);
+  add("Gramaj", `${fmt(r.gsm,2)} g/m²`);
+  add("Randament", `${fmt(r.m2PerKg,2)} m²/kg`);
+  add("Densitate medie", r.thick>0 ? `${fmt(r.gsm/r.thick,3)} g/cm³` : "–");
+  grp(`Cost pe kg (${c})`);
+  add("Materiale", fmt(r.matKg,2));
+  add(`+ pierderi ${fmt(num(draft.wastePct),1)}%`, fmt((r.matWasteM2-r.matM2)/r.kgM2,2));
+  add("+ prelucrare și alte costuri", fmt(r.procM2/r.kgM2,2));
+  add("Cost total", fmt(r.costKg,2), "tot");
+  add(`+ adaos ${fmt(num(draft.markupPct),1)}%`, fmt(r.profitM2/r.kgM2,2));
+  add("Preț vânzare", fmt(r.priceKg,2), "tot");
+  grp(`Pe m² (${c})`);
+  add("Cost total", fmt(r.costM2,4));
+  add("Preț vânzare", fmt(r.priceM2,4), "tot");
+  if (r.area > 0){
+    grp(`Rolă ${fmt(num(draft.widthMm),0)} mm × ${fmt(num(draft.lengthM),0)} m`);
+    add("Suprafață", `${fmt(r.area,2)} m²`);
+    add("Greutate", `${fmt(r.rollKg,2)} kg`);
+    add("Cost", `${fmt(r.rollCost,2)} ${c}`);
+    add("Preț vânzare", `${fmt(r.rollPrice,2)} ${c}`, "tot");
+  }
+  s.append(dl);
+  const pct = r.priceM2>0 ? r.profitM2/r.priceM2*100 : NaN;
+  s.append(h("p",{class:"hint",style:"padding:0 14px 14px",text:`Marja pe prețul de vânzare: ${fmt(pct,1)}%. Gramaj = grosime (µm) × densitate (g/cm³).`}));
+}
+
+function renderBagSheet(s, r, c){
+  const b = r.bag;
+  s.append(h("div",{class:"big"}, h("span",{text:"Preț de vânzare"}),
+    h("b",{text:`${fmt(b.priceBag*1000,2)} ${c}`}), h("em",{text:`la 1000 buc · ${fmt(b.priceBag,4)} ${c}/buc · ${fmt(b.priceKgBag,2)} ${c}/kg`})));
+  const dl = h("dl",{class:"kv"});
+  const add = (k,v,cls) => dl.append(h("dt",{class:cls},k), h("dd",{class:cls},v));
+  const grp = (t) => dl.append(h("dt",{class:"grp",text:t}));
+  if (r.missing) dl.append(h("dt",{class:"grp",style:"color:var(--warn)",text:`${r.missing} strat(uri) fără material — calculul e incomplet`}));
+  if (b.accRows.some(a=>!a.x)) dl.append(h("dt",{class:"grp",style:"color:var(--warn)",text:"Un accesoriu nu e ales — calculul e incomplet"}));
+  grp("Pungă");
+  add("Structură", `${fmt(r.thick,1)} µm · ${fmt(r.gsm,2)} g/m²`);
+  add("Film pe bucată", `${fmt(b.A*1e4,1)} cm²`);
+  add("Greutate pe bucată", `${fmt(b.kgBag*1000,2)} g`);
+  add("Bucăți pe kg", fmt(b.pcsKg,1));
+  grp(`Cost la 1000 buc (${c})`);
+  add(`Materiale + pierderi ${fmt(num(draft.wastePct),1)}%`, fmt(b.matBag*1000,2));
+  add("Prelucrare și alte costuri", fmt(b.procBag*1000,2));
+  add("Accesorii și operații", fmt(b.accBag*1000,2));
+  add("Confecționare", fmt(b.confBag*1000,2));
+  add("Cost total", fmt(b.costBag*1000,2), "tot");
+  add(`+ adaos ${fmt(num(draft.markupPct),1)}%`, fmt((b.priceBag-b.costBag)*1000,2));
+  add("Preț vânzare", fmt(b.priceBag*1000,2), "tot");
+  grp(`Pe bucată / kg (${c})`);
+  add("Cost / buc", fmt(b.costBag,4));
+  add("Preț / buc", fmt(b.priceBag,4), "tot");
+  add("Preț / kg", fmt(b.priceKgBag,2));
+  s.append(dl);
+  const pct = b.priceBag>0 ? (b.priceBag-b.costBag)/b.priceBag*100 : NaN;
+  s.append(h("p",{class:"hint",style:"padding:0 14px 14px",text:`Marja pe prețul de vânzare: ${fmt(pct,1)}%. Greutatea nu include accesoriile (bandă, ziplock).`}));
+}
+
+// ---------- render: materials ----------
+function renderMaterials(){
+  const root = $("view-mat"); root.replaceChildren();
+  if (IMP){ root.append(renderImport()); const pv=root.querySelector(".imp .preview"); if (pv && IMP.scroll) pv.scrollTop = IMP.scroll; }
+  const usage = new Map();
+  for (const p of S.products.values()) for (const l of (p.layers||[])) usage.set(l.materialId,(usage.get(l.materialId)||0)+1);
+  const panel = h("section",{class:"panel"},
+    h("div",{class:"hd"}, h("h2",{text:"Bibliotecă materiale"}),
+      h("button",{class:"btn",disabled:!S.canWrite||!S.db||!!IMP,onclick:openImport},"Importă prețuri"),
+      h("button",{class:"btn primary",disabled:!S.canWrite||!S.db,onclick:async()=>{
+        const id = uid(); const m = {name:"Material nou",density:0.92,price:0,priceUnit:"kg",note:""};
+        S.materials.set(id,m); renderMaterials(); scheduleSave("materials/"+id,()=>structuredClone(m),0);
+        const el=$("m-name-"+id); if (el){ el.focus(); el.select(); } }},"+ Material")));
+  const bd = h("div",{class:"bd"}); panel.append(bd);
+  if (!S.loadedM){ bd.append(h("div",{class:"empty",text:"Se încarcă materialele…"})); root.append(panel, renderAccessoriesPanel()); return; }
+  if (!S.materials.size){ bd.append(h("div",{class:"empty"},h("strong",null,"Niciun material încă. "),"Adăugați materialele pe care le folosiți (de ex. LDPE, BOPP, PET, aluminiu), cu densitatea și prețul de achiziție.")); root.append(panel, renderAccessoriesPanel()); return; }
+  const tb = h("tbody");
+  for (const [id,m] of sortedMaterials()){
+    const upd = (k,v) => { m[k]=v; S.materials.set(id,m); scheduleSave("materials/"+id,()=>structuredClone(m)); };
+    const n = usage.get(id)||0;
+    tb.append(h("tr",null,
+      h("td",{class:"nm"}, h("input",{id:"m-name-"+id,value:m.name,disabled:!S.canWrite,"aria-label":"Nume material",oninput:(e)=>{upd("name",e.target.value); if(m.example){ m.example=false; } }}),
+        m.example ? h("span",{class:"chip",title:"Valoare de exemplu. Introduceți prețul vostru real."},"exemplu") : null,
+        m.densityUnset ? h("span",{class:"chip",title:"Material adăugat din import. Completați densitatea reală."},"verificați densitatea") : null),
+      h("td",null, h("input",{value:m.code||"",placeholder:"cod",disabled:!S.canWrite,"aria-label":"Cod material",id:"m-c-"+id,style:"min-width:70px",oninput:(e)=>upd("code",e.target.value)})),
+      h("td",null, h("input",{type:"number",step:"any",min:"0",inputmode:"decimal",value:m.density,disabled:!S.canWrite,"aria-label":"Densitate",id:"m-den-"+id,oninput:(e)=>{ m.densityUnset=false; upd("density",num(e.target.value)); }})),
+      h("td",null, h("input",{type:"number",step:"any",min:"0",inputmode:"decimal",value:m.price,disabled:!S.canWrite,"aria-label":"Preț",id:"m-pr-"+id,
+        oninput:(e)=>{ m.example=false; upd("price",num(e.target.value)); }})),
+      h("td",null, (()=>{ const s=h("select",{disabled:!S.canWrite,"aria-label":"Unitate preț",id:"m-u-"+id,onchange:(e)=>upd("priceUnit",e.target.value)},
+        h("option",{value:"kg"},`${cur()}/kg`),h("option",{value:"m2"},`${cur()}/m²`)); s.value=m.priceUnit||"kg"; return s; })()),
+      h("td",{class:"used",title:m.priceSource?`Sursa: ${m.priceSource}`:"",text:m.priceUpdatedAt?new Date(m.priceUpdatedAt).toLocaleDateString("ro-RO"):"—"}),
+      h("td",null, h("input",{value:m.note||"",placeholder:"furnizor…",disabled:!S.canWrite,"aria-label":"Notă",id:"m-n-"+id,oninput:(e)=>upd("note",e.target.value)})),
+      h("td",{class:"used",text: n ? `în ${n} strat${n>1?"uri":""}` : "nefolosit"}),
+      h("td",{class:"acts"}, S.canWrite ? armDelete(h("button",{class:"btn ghost danger","aria-label":"Șterge material"},"✕"),"Sigur?",()=>{
+        S.materials.delete(id); delDoc("materials/"+id); renderMaterials(); }) : null)));
+  }
+  bd.append(h("div",{class:"tbl-wrap"},h("table",{class:"mats"},
+    h("thead",null,h("tr",null,h("th",null,"Material"),h("th",null,"Cod"),h("th",null,"Densitate g/cm³"),h("th",null,"Preț"),h("th",null,"Unitate"),h("th",null,"Preț actualizat"),h("th",null,"Notă"),h("th",null,"Folosit"),h("th",null,""))),tb)));
+  bd.append(h("p",{class:"hint",text:"Schimbarea prețului unui material actualizează imediat toate produsele care îl folosesc. Prețul pe m² e util pentru materiale cumpărate la suprafață (hârtie, folie metalizată): acolo grosimea contează doar pentru gramaj."}));
+  root.append(panel);
+  root.append(renderAccessoriesPanel());
+}
+function renderAccessoriesPanel(){
+  const aUse = new Map();
+  for (const p of S.products.values()) for (const a of (p.acc||[])) aUse.set(a.accId,(aUse.get(a.accId)||0)+1);
+  const panel = h("section",{class:"panel",style:"margin-top:14px"},
+    h("div",{class:"hd"}, h("h2",{text:"Accesorii și operații pentru pungi"}),
+      h("button",{class:"btn primary",disabled:!S.canWrite||!S.db,onclick:()=>{
+        const id = uid(); const x = {name:"Accesoriu nou",unit:"buc",price:0,note:""};
+        S.accessories.set(id,x); renderMaterials(); scheduleSave("accessories/"+id,()=>structuredClone(x),0);
+        const el=$("x-name-"+id); if (el){ el.focus(); el.select(); } }},"+ Accesoriu")));
+  const bd = h("div",{class:"bd"}); panel.append(bd);
+  if (!S.accessories.size){ bd.append(h("div",{class:"empty"},h("strong",null,"Niciun accesoriu încă. "),"Adăugați bandă adezivă permanentă sau resigilabilă, ziplock, găuri euro, micro- sau macroperforare, cu prețul lor.")); return panel; }
+  const tb = h("tbody");
+  for (const [id,x] of sortedAccessories()){
+    const upd = (k,v) => { x[k]=v; if (k==="price") x.example=false; S.accessories.set(id,x); scheduleSave("accessories/"+id,()=>structuredClone(x)); };
+    const unit = h("select",{id:"x-u-"+id,disabled:!S.canWrite,"aria-label":"Unitate",onchange:(e)=>upd("unit",e.target.value)},
+      Object.entries(UNIT_LABEL).map(([k,v])=>h("option",{value:k},v)));
+    unit.value = x.unit || "buc";
+    const n = aUse.get(id)||0;
+    tb.append(h("tr",null,
+      h("td",{class:"nm"}, h("input",{id:"x-name-"+id,value:x.name,disabled:!S.canWrite,"aria-label":"Nume accesoriu",oninput:(e)=>upd("name",e.target.value)}),
+        x.example ? h("span",{class:"chip",title:"Preț de exemplu. Introduceți prețul vostru real."},"exemplu") : null),
+      h("td",null, unit),
+      h("td",null, h("input",{type:"number",step:"any",min:"0",inputmode:"decimal",id:"x-p-"+id,value:x.price,disabled:!S.canWrite,"aria-label":"Preț",oninput:(e)=>upd("price",num(e.target.value))})),
+      h("td",{class:"used",text:`${cur()}/${x.unit==="m2"?"m²":x.unit==="m"?"m":"buc"}`}),
+      h("td",null, h("input",{id:"x-n-"+id,value:x.note||"",placeholder:"furnizor, cod…",disabled:!S.canWrite,"aria-label":"Notă",oninput:(e)=>upd("note",e.target.value)})),
+      h("td",{class:"used",text: n ? `în ${n} pung${n>1?"i":"ă"}` : "nefolosit"}),
+      h("td",{class:"acts"}, S.canWrite ? armDelete(h("button",{class:"btn ghost danger","aria-label":"Șterge accesoriu"},"✕"),"Sigur?",()=>{
+        S.accessories.delete(id); delDoc("accessories/"+id); renderMaterials(); }) : null)));
+  }
+  bd.append(h("div",{class:"tbl-wrap"},h("table",{class:"mats"},
+    h("thead",null,h("tr",null,h("th",null,"Accesoriu / operație"),h("th",null,"Se calculează pe"),h("th",null,"Preț"),h("th",null,""),h("th",null,"Notă"),h("th",null,"Folosit"),h("th",null,""))),tb)));
+  return panel;
+}
+
+// ---------- import prices from stock sheet / Excel ----------
+let IMP = null;
+S.importMap = {};
+const SHEETJS = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+let xlsxP = null;
+function loadXLSX(){
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  if (!xlsxP) xlsxP = new Promise((res,rej)=>{ const s=document.createElement("script"); s.src=SHEETJS;
+    s.onload=()=>res(window.XLSX); s.onerror=()=>{ xlsxP=null; rej(new Error("load")); }; document.head.append(s); });
+  return xlsxP;
+}
+const normKey = (s) => String(s??"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/\s+/g," ").trim();
+const colLetter = (i) => { let s=""; i++; while(i>0){ const m=(i-1)%26; s=String.fromCharCode(65+m)+s; i=Math.floor((i-1)/26); } return s; };
+function parseNum(v, comma){
+  if (typeof v === "number") return v;
+  let s = String(v??"").trim().replace(/[\s ]/g,"");
+  if (!s) return NaN;
+  s = comma ? s.replace(/\./g,"").replace(",",".") : s.replace(/,/g,"");
+  const n = parseFloat(s.replace(/[^\d.\-]/g,""));
+  return Number.isFinite(n) ? n : NaN;
+}
+function parseText(text){
+  const first = text.split(/\r?\n/).find(l=>l.trim()) || "";
+  const d = first.includes("\t") ? "\t" : first.includes(";") ? ";" : ",";
+  const rows=[]; let row=[], cell="", q=false;
+  for (let i=0;i<text.length;i++){
+    const ch=text[i];
+    if (q){ if (ch==='"'){ if (text[i+1]==='"'){ cell+='"'; i++; } else q=false; } else cell+=ch; continue; }
+    if (ch==='"' && cell==="") q=true;
+    else if (ch===d){ row.push(cell); cell=""; }
+    else if (ch==="\n"){ row.push(cell.replace(/\r$/,"")); rows.push(row); row=[]; cell=""; }
+    else cell+=ch;
+  }
+  if (cell!=="" || row.length){ row.push(cell); rows.push(row); }
+  return rows;
+}
+const PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+const PDFJS_W = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+const scriptP = {};
+function loadScript(src){
+  if (!scriptP[src]) scriptP[src] = new Promise((res,rej)=>{ const s=document.createElement("script"); s.src=src;
+    s.onload=res; s.onerror=()=>{ delete scriptP[src]; rej(new Error("load")); }; document.head.append(s); });
+  return scriptP[src];
+}
+async function pdfToGrid(buf, onProgress){
+  await loadScript(PDFJS_W); await loadScript(PDFJS);   // worker code runs on the page (no separate worker)
+  const lib = window.pdfjsLib; lib.GlobalWorkerOptions.workerSrc = PDFJS_W;
+  const doc = await lib.getDocument({data:new Uint8Array(buf), isEvalSupported:false}).promise;
+  const lines = [];
+  for (let p=1; p<=doc.numPages; p++){
+    const tc = await (await doc.getPage(p)).getTextContent();
+    const rows = [];
+    for (const it of tc.items){
+      if (!it.str || !it.str.trim()) continue;
+      const y = it.transform[5]; let r = rows.find(r=>Math.abs(r.y-y)<=2);
+      if (!r){ r={y,its:[]}; rows.push(r); } r.its.push({x:it.transform[4], s:it.str});
+    }
+    rows.sort((a,b)=>b.y-a.y).forEach(r=>{ r.its.sort((a,b)=>a.x-b.x); lines.push(r.its.map(i=>i.s).join(" ").replace(/\s+/g," ").trim()); });
+    if (onProgress) onProgress(p, doc.numPages);
+  }
+  return gridFromLines(lines);
+}
+function gridFromLines(lines){
+  const NUM = /-?\d{1,3}(?: \d{3})+\.\d+|-?\d+\.\d+/g;
+  const rows = []; let cat = "", header = "", maxN = 0;
+  for (const l of lines){
+    const m = l.match(/^(.*?)\s+(\d{5,10})\s+([A-Za-z]{1,5}\.?)\s+(-?\d.*)$/);
+    if (m){ const nums = (m[4].match(NUM)||[]).map(s=>parseFloat(s.replace(/ /g,"")));
+      maxN = Math.max(maxN, nums.length); rows.push([cat, m[1].trim(), m[2], m[3], ...nums]); continue; }
+    if (/^denumire\b/i.test(l)){ if (!header) header = l; continue; }
+    if (/^total\b|pagina \d+/i.test(l)) continue;
+    if (/^[A-Z0-9][A-Z0-9 .\-]{1,40}$/.test(l) && !/\d{5,}/.test(l)) cat = l.trim();
+  }
+  if (!rows.length) return null;
+  const sagaCols = ["Stoc initial","Cant. intrata","Cant. iesita","Stoc final","Sold initial","Val. intrata","Val. iesita","Sold final"];
+  const names = (maxN === 8 && /stoc/i.test(header)) ? sagaCols : Array.from({length:maxN},(_,i)=>"Coloana "+(i+1));
+  return [["Categorie","Denumire","Cod","UM",...names], ...rows];
+}
+async function readTextFile(file){
+  const buf = await file.arrayBuffer();
+  try { return new TextDecoder("utf-8",{fatal:true}).decode(buf); }
+  catch(_){ return new TextDecoder("windows-1250").decode(buf); }
+}
+function openImport(){ IMP = { fileName:"", overrides:{} }; renderMaterials(); }
+function closeImport(){ IMP = null; renderMaterials(); }
+async function onImportFile(file){
+  IMP.error = ""; IMP.fileName = file.name; IMP.loading = true; renderMaterials();
+  try {
+    if (/\.pdf$/i.test(file.name)){
+      const grid = await pdfToGrid(await file.arrayBuffer(), (p,n)=>{ const el=$("imp-prog"); if (el) el.textContent=`Se citește ${file.name}: pagina ${p} din ${n}…`; });
+      if (!grid) throw new Error("no rows");
+      IMP.wb = null; IMP.sheets = null; setGrid(grid);
+    } else if (/\.(xlsx|xlsm|xls|ods)$/i.test(file.name)){
+      const X = await loadXLSX();
+      IMP.wb = X.read(await file.arrayBuffer(), {type:"array"});
+      IMP.sheets = IMP.wb.SheetNames; IMP.sheet = IMP.sheets[0]; loadSheet();
+    } else setGrid(parseText(await readTextFile(file)));
+  } catch(e){ IMP.error = /\.pdf$/i.test(file.name)
+    ? "Nu am găsit rânduri de stoc în acest PDF. Funcționează cu „Situația stocurilor” din Saga. Pentru alte rapoarte, exportați în Excel."
+    : "Fișierul nu a putut fi citit. Salvați-l din Excel ca .xlsx sau .csv și încercați din nou."; }
+  IMP.loading = false; renderMaterials();
+}
+function loadSheet(){
+  const ws = IMP.wb.Sheets[IMP.sheet];
+  setGrid(window.XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:""}));
+}
+function setGrid(grid){
+  grid = grid.map(r=>r.map(c=>c==null?"":c)).filter(r=>r.some(c=>String(c).trim()!==""));
+  if (!grid.length){ IMP.error = "Nu am găsit date în tabel."; IMP.grid=null; return; }
+  IMP.grid = grid;
+  let c=0, d=0;
+  for (const r of grid) for (const v of r){ if (typeof v!=="string") continue; if (/\d,\d/.test(v)) c++; else if (/\d\.\d/.test(v)) d++; }
+  IMP.comma = c >= d;
+  const kw = /denumire|articol|material|produs|cod|pret|preț|cant|valoare|stoc|u\.?m/i;
+  let best=0, bestScore=-1;
+  grid.slice(0,30).forEach((r,i)=>{ const s=r.filter(v=>typeof v==="string" && kw.test(v)).length; if (s>bestScore){ bestScore=s; best=i; } });
+  IMP.headerRow = bestScore >= 2 ? best : 0;
+  guessCols(); buildLines();
+}
+function guessCols(){
+  const hd = (IMP.grid[IMP.headerRow]||[]).map(v=>normKey(v));
+  const find = (re, avoid) => { let idx=-1; hd.forEach((t,i)=>{ if (idx<0 && re.test(t) && !(avoid&&avoid.test(t))) idx=i; }); return idx; };
+  const findLast = (re) => { let idx=-1; hd.forEach((t,i)=>{ if (re.test(t)) idx=i; }); return idx; };
+  IMP.cols = {
+    name: find(/denumire|articol|material|produs|descriere|nume/),
+    code: find(/^cod|cod /),
+    um:   find(/^um$|^u\.? ?m\.?$|unitate|^u\/m/),
+    price:find(/pret|^pu$|p\.u|cost unitar|cmp/, /valoare|total/),
+    qty:  findLast(/cant|stoc/),
+    val:  findLast(/valoare|^val|sold/),
+    qtyIn:find(/cant\.? ?intrat/),
+    valIn:find(/val\.? ?intrat/),
+    cat:  find(/categorie|grupa/)
+  };
+  IMP.mode = IMP.cols.price >= 0 ? "price" : "val";
+}
+function buildLines(){
+  const {grid, headerRow, cols, comma, mode} = IMP; const lines=[];
+  const cell = (r,i) => i>=0 ? r[i] : "";
+  for (let ri=headerRow+1; ri<grid.length; ri++){
+    const r = grid[ri];
+    const name = String(cell(r,cols.name)).trim(); const code = String(cell(r,cols.code)).trim();
+    if (!name && !code) continue;
+    if (/^(sub)?total/i.test(name) || /^(sub)?total/i.test(code)) continue;
+    const um = normKey(cell(r,cols.um));
+    let qty = parseNum(cell(r,cols.qty),comma);
+    let price = mode==="price" ? parseNum(cell(r,cols.price),comma) : parseNum(cell(r,cols.val),comma)/qty;
+    let unitNote = "";
+    if (mode==="val" && !(price>0) && cols.qtyIn>=0 && cols.valIn>=0){
+      const qi = parseNum(cell(r,cols.qtyIn),comma), vi = parseNum(cell(r,cols.valIn),comma);
+      if (qi>0 && vi>0){ price = vi/qi; unitNote = "stoc 0, preț din intrările perioadei"; }
+    }
+    if (!Number.isFinite(price) || price<=0) continue;
+    let unit="kg";
+    if (/^(t|to|tona|tone|tn)$/.test(um)){ price/=1000; if (Number.isFinite(qty)) qty*=1000; unitNote=(unitNote?unitNote+"; ":"")+"din preț/tonă"; }
+    else if (/^(buc|bucata|bucati)$/.test(um)) unitNote=(unitNote?unitNote+"; ":"")+"preț pe bucată, nu pe kg";
+    else if (/^(mp|m2|m²|mp\.)$/.test(um)) unit="m2";
+    const key = code ? "c:"+normKey(code) : "n:"+normKey(name);
+    lines.push({ri, name, code, um, cat:String(cell(r,cols.cat)).trim(), qty: Number.isFinite(qty)&&qty>0?qty:0, price, unit, unitNote, key, target: guessTarget(key, name, code)});
+  }
+  IMP.lines = lines;
+}
+function guessTarget(key, name, code){
+  if (key in IMP.overrides) return IMP.overrides[key];
+  const m = S.importMap[key] ?? S.importMap["n:"+normKey(name)];
+  if (m === "__ignore") return "";
+  if (m && S.materials.has(m)) return m;
+  const nc = normKey(code), nn = normKey(name);
+  for (const [id,mat] of S.materials){ if (nc && normKey(mat.code)===nc) return id; }
+  for (const [id,mat] of S.materials){ if (nn && normKey(mat.name)===nn) return id; }
+  return "";
+}
+function importGroups(){
+  const g = new Map();
+  for (const l of IMP.lines||[]){
+    if (!l.target) continue;
+    const k = l.target==="__new" ? "new:"+l.key : l.target;
+    let x = g.get(k); if (!x){ x={target:l.target,lines:[],q:0,v:0,last:null}; g.set(k,x); }
+    x.lines.push(l); if (l.qty>0){ x.q+=l.qty; x.v+=l.qty*l.price; } x.last=l;
+  }
+  for (const x of g.values()){ x.price = x.q>0 ? x.v/x.q : x.last.price; x.unit = x.last.unit; }
+  return g;
+}
+async function applyImport(btn){
+  btn.disabled = true; status("Se aplică importul…");
+  const now = new Date().toISOString(), src = IMP.fileName || "lipit din Excel";
+  let upd=0, add=0;
+  try {
+    for (const x of importGroups().values()){
+      const price = Math.round(x.price*10000)/10000;
+      if (x.target === "__new"){
+        const id = uid(), l = x.last;
+        const m = {name:l.name||l.code, code:l.code||"", density:0.92, densityUnset:true, price, priceUnit:x.unit, note:"", priceUpdatedAt:now, priceSource:src};
+        S.materials.set(id,m); await S.db.doc("materials/"+id).set(m);
+        x.lines.forEach(l=>S.importMap[l.key]=id); add++;
+      } else {
+        const old = S.materials.get(x.target); if (!old) continue;
+        const m = {...old, price, priceUnit:x.unit, priceUpdatedAt:now, priceSource:src, example:false};
+        if (!m.code && x.last.code) m.code = x.last.code;
+        S.materials.set(x.target,m); await S.db.doc("materials/"+x.target).set(m);
+        x.lines.forEach(l=>S.importMap[l.key]=x.target); upd++;
+      }
+    }
+    for (const l of IMP.lines) if (!l.target && (l.key in IMP.overrides)) S.importMap[l.key] = "__ignore";
+    await S.db.doc("settings/importMap").set({map:S.importMap, updatedAt:now});
+    IMP = null; status("Salvat");
+    toast(`${upd} materiale actualizate${add?`, ${add} adăugate`:""}`);
+  } catch(e){ writeError(e); btn.disabled=false; }
+  renderMaterials();
+}
+function renderImport(){
+  const c = cur();
+  const panel = h("section",{class:"panel imp"},
+    h("div",{class:"hd"}, h("h2",{text:"Import prețuri din stoc sau Excel"}), h("button",{class:"btn ghost",onclick:closeImport},"Închide")));
+  const bd = h("div",{class:"bd"}); panel.append(bd);
+  // step 1: source
+  const fileIn = h("input",{type:"file",id:"imp-file",accept:".pdf,.xlsx,.xls,.xlsm,.ods,.csv,.txt",style:"display:none",
+    onchange:(e)=>{ const f=e.target.files[0]; if (f) onImportFile(f); }});
+  const drop = h("div",{class:"drop"},
+    h("strong",null,"1. Alegeți fișierul"),
+    h("span",{class:"hint",style:"margin:0",text:"„Situația stocurilor” din Saga (PDF sau Excel), fișă de magazie sau listă de prețuri (.xlsx, .xls, .csv)."}),
+    fileIn, h("button",{class:"btn primary",onclick:()=>fileIn.click()},"Alege fișier…"),
+    IMP.fileName ? h("span",{class:"mono",id:"imp-prog",style:"font-size:12px",text:IMP.loading?"Se citește "+IMP.fileName+"…":IMP.fileName}) : null);
+  drop.addEventListener("dragover",(e)=>{ e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave",()=>drop.classList.remove("over"));
+  drop.addEventListener("drop",(e)=>{ e.preventDefault(); drop.classList.remove("over"); const f=e.dataTransfer.files[0]; if (f) onImportFile(f); });
+  const paste = h("div",{class:"drop"},
+    h("strong",null,"sau lipiți tabelul"),
+    h("span",{class:"hint",style:"margin:0",text:"Selectați rândurile în Excel, inclusiv capul de tabel, Ctrl+C, apoi Ctrl+V aici."}),
+    h("textarea",{id:"imp-paste",placeholder:"Cod\tDenumire\tUM\tCantitate\tPreț\tValoare …",
+      onpaste:(e)=>{ const t=e.clipboardData.getData("text"); if (t){ e.preventDefault(); IMP.fileName="lipit din Excel"; IMP.error=""; setGrid(parseText(t)); renderMaterials(); } }}));
+  bd.append(h("div",{class:"steps"}, drop, paste));
+  if (IMP.error) bd.append(h("p",{class:"note",style:"margin:10px 0 0",text:IMP.error}));
+  if (!IMP.grid) return panel;
+
+  // step 2: columns
+  const hd = IMP.grid[IMP.headerRow]||[];
+  const width = Math.max(...IMP.grid.slice(0,50).map(r=>r.length));
+  const colSel = (label, key, optional) => {
+    const s = h("select",{id:"imp-col-"+key,onchange:(e)=>{ IMP.cols[key]=+e.target.value; buildLines(); renderMaterials(); }},
+      h("option",{value:"-1"}, optional ? "— nu există —" : "— alegeți —"),
+      Array.from({length:width},(_,i)=>h("option",{value:String(i)},`${colLetter(i)}: ${String(hd[i]??"").slice(0,40)||"(fără titlu)"}`)));
+    s.value = String(IMP.cols[key]); return h("label",{class:"f",for:"imp-col-"+key},label,s);
+  };
+  const modeSel = h("select",{id:"imp-mode",onchange:(e)=>{ IMP.mode=e.target.value; buildLines(); renderMaterials(); }},
+    h("option",{value:"price"},"coloana de preț unitar"), h("option",{value:"val"},"valoare ÷ cantitate (CMP stoc)"));
+  modeSel.value = IMP.mode;
+  const step2 = h("div",{class:"sect"}, h("h3",{text:"2. Verificați coloanele"}),
+    h("div",{class:"row"},
+      IMP.sheets && IMP.sheets.length>1 ? h("label",{class:"f",for:"imp-sheet"},"Foaie", (()=>{ const s=h("select",{id:"imp-sheet",onchange:(e)=>{ IMP.sheet=e.target.value; IMP.overrides={}; loadSheet(); renderMaterials(); }}, IMP.sheets.map(n=>h("option",{value:n},n))); s.value=IMP.sheet; return s; })()) : null,
+      h("label",{class:"f",for:"imp-hdr"},"Rândul cu capul de tabel",
+        h("input",{type:"number",id:"imp-hdr",min:"1",max:String(IMP.grid.length),value:IMP.headerRow+1,
+          onchange:(e)=>{ IMP.headerRow=Math.min(Math.max(0,(parseInt(e.target.value,10)||1)-1),IMP.grid.length-1); guessCols(); buildLines(); renderMaterials(); }})),
+      h("label",{class:"f",for:"imp-mode"},"Prețul se ia din",modeSel)),
+    h("div",{class:"row",style:"margin-top:10px"},
+      colSel("Denumire","name"), colSel("Cod","code",true), colSel("UM","um",true),
+      IMP.mode==="price" ? colSel("Preț unitar","price") : colSel("Valoare","val"),
+      colSel("Cantitate","qty",IMP.mode==="price")),
+    h("p",{class:"hint",text:"Dacă UM este tonă, prețul se împarte automat la 1000. Dacă UM este mp, materialul se trece pe preț/m². Când același material apare de mai multe ori (loturi diferite) și există cantitate, se face media ponderată."}));
+  bd.append(step2);
+
+  // step 3: matching + preview
+  const lines = IMP.lines||[];
+  const groups = importGroups();
+  const mats = sortedMaterials();
+  const tb = h("tbody");
+  const cats = [...new Set(lines.map(l=>l.cat).filter(Boolean))];
+  const fillRows = () => {
+    tb.replaceChildren();
+    const q = normKey(IMP.q||"");
+    const shown = lines.filter(l => (!IMP.onlyMapped || l.target) && (!IMP.cat || l.cat===IMP.cat) &&
+      (!q || normKey(l.name).includes(q) || normKey(l.code).includes(q)));
+    const LIMIT = 300;
+    shown.slice(0,LIMIT).forEach(addRow);
+    if (shown.length > LIMIT) tb.append(h("tr",null,h("td",{colspan:"7",class:"hint",text:`Se afișează primele ${LIMIT} din ${shown.length} rânduri. Folosiți căutarea sau filtrul de categorie.`})));
+    if (!shown.length) tb.append(h("tr",null,h("td",{colspan:"7",class:"hint",text:"Niciun rând pentru acest filtru."})));
+  };
+  const filters = h("div",{class:"row",style:"margin-top:10px"},
+    h("label",{class:"f",for:"imp-q"},"Caută în fișier", h("input",{id:"imp-q",type:"search",value:IMP.q||"",placeholder:"ex. FOLIE PP, 0.03, cod…",oninput:(e)=>{ IMP.q=e.target.value; fillRows(); }})),
+    cats.length ? h("label",{class:"f",for:"imp-cat"},"Categorie", (()=>{ const s=h("select",{id:"imp-cat",onchange:(e)=>{ IMP.cat=e.target.value; fillRows(); }},
+      h("option",{value:""},"Toate"), cats.map(c=>h("option",{value:c},c))); s.value=IMP.cat||""; return s; })()) : null,
+    h("label",{class:"f",for:"imp-only",style:"flex:0 0 auto;flex-direction:row;align-items:center;gap:6px"},
+      h("input",{type:"checkbox",id:"imp-only",style:"width:auto",checked:!!IMP.onlyMapped,onchange:(e)=>{ IMP.onlyMapped=e.target.checked; fillRows(); }}),"doar rândurile asociate"));
+  function addRow(l){
+    const sel = h("select",{"aria-label":"Material din calculator pentru "+l.name,onchange:(e)=>{ l.target=e.target.value; IMP.overrides[l.key]=l.target;
+        const pv=document.querySelector(".imp .preview"); IMP.scroll = pv ? pv.scrollTop : 0; renderMaterials(); }},
+      h("option",{value:""},"— ignoră —"), h("option",{value:"__new"},"+ adaugă ca material nou"),
+      mats.map(([id,m])=>h("option",{value:id},m.name)));
+    sel.value = l.target;
+    const g = l.target ? groups.get(l.target==="__new" ? "new:"+l.key : l.target) : null;
+    const old = l.target && l.target!=="__new" ? S.materials.get(l.target) : null;
+    const np = g ? g.price : NaN;
+    const diff = old && num(old.price)>0 ? (np/num(old.price)-1)*100 : NaN;
+    tb.append(h("tr",{class:l.target?"":"skip"},
+      h("td",null, h("div",{text:l.name||"—"}), l.code?h("div",{class:"mono",style:"font-size:11px;color:var(--muted)",text:l.code}):null),
+      h("td",{class:"r num",title:l.unitNote,text:`${fmt(l.price,4)}${l.unitNote?" *":""}`}),
+      h("td",{class:"r num",text:l.qty?fmt(l.qty,2):"—"}),
+      h("td",null, sel),
+      h("td",{class:"r num",text: old ? fmt(num(old.price),4) : "—"}),
+      h("td",{class:"r num",text: g ? fmt(np,4) : "—"}),
+      h("td",{class:"r num "+(diff>0.05?"up":diff<-0.05?"down":""),text: Number.isFinite(diff) ? (diff>0?"+":"")+fmt(diff,1)+"%" : (l.target==="__new"?"nou":"—")})));
+  }
+  fillRows();
+  const nUpd = [...groups.values()].filter(x=>x.target!=="__new").length;
+  const nNew = [...groups.values()].filter(x=>x.target==="__new").length;
+  bd.append(h("div",{class:"sect"}, h("h3",{text:`3. Asociați rândurile cu materialele (${lines.length} rânduri cu preț)`}),
+    h("p",{class:"hint",style:"margin:0",text:"Asocierea se memorează. La următorul import, rândurile se potrivesc singure. Rândurile care nu vă interesează (produse finite, ambalaje etc.) lăsați-le pe „ignoră”. Puteți asocia mai multe rânduri cu același material (de ex. FOLIE PP 900*0.03 și 1100*0.03 → BOPP 30 µm): prețul devine media ponderată cu stocul."}),
+    filters,
+    lines.length ? h("div",{class:"preview"}, h("table",null,
+      h("thead",null,h("tr",null,h("th",null,"Din fișier"),h("th",{class:"r"},`Preț ${c}/kg`),h("th",{class:"r"},"Cantitate"),h("th",null,"Material în calculator"),h("th",{class:"r"},"Preț actual"),h("th",{class:"r"},"Preț nou"),h("th",{class:"r"},"Diferență"))),
+      tb)) : h("p",{class:"note",style:"margin-top:10px",text:"Nu am găsit rânduri cu preț. Verificați rândul capului de tabel și coloanele de mai sus."})));
+  const applyBtn = h("button",{class:"btn primary",disabled:!(nUpd+nNew)||!S.canWrite},`Aplică: ${nUpd} actualizări${nNew?` + ${nNew} noi`:""}`);
+  applyBtn.addEventListener("click",()=>applyImport(applyBtn));
+  bd.append(h("div",{class:"summary"}, h("span",{class:"hint",style:"margin:0",text:"Prețurile noi se aplică imediat la toate produsele care folosesc materialele respective."}), h("span",{class:"spacer"}),
+    h("button",{class:"btn",onclick:closeImport},"Anulează"), applyBtn));
+  return panel;
+}
+
+// ---------- tabs ----------
+function setTab(t){
+  S.tab=t; $("tab-calc").setAttribute("aria-selected",t==="calc"); $("tab-mat").setAttribute("aria-selected",t==="mat");
+  $("view-calc").hidden = t!=="calc"; $("view-mat").hidden = t!=="mat";
+  renderAll();
+}
+$("tab-calc").addEventListener("click",()=>setTab("calc"));
+$("mbar").addEventListener("click",()=>{ if (refs.sheet) refs.sheet.scrollIntoView({behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block:"start"}); });
+$("tab-mat").addEventListener("click",()=>setTab("mat"));
+function renderAll(){ if (S.tab==="calc") renderCalc(); else renderMaterials(); renderMbar(); }
+function activeInside(id){ const a=document.activeElement; const v=$(id); return a && v && v.contains(a) && a.matches("input,select,textarea"); }
+
+$("currency").addEventListener("change",(e)=>{ S.currency=e.target.value; renderAll();
+  scheduleSave("settings/general",()=>({currency:S.currency}),0); });
+
+// ---------- boot ----------
+renderAll();
+(async () => {
+  const c = window.claude;
+  const [db, user] = await Promise.all([c?.use?.("db") ?? null, c?.use?.("user") ?? null]);
+  if (!db){ notice("Datele comune nu sunt disponibile. Verificați că sunteți conectat și reîncărcați pagina."); status(""); S.loadedM=S.loadedP=true; S.canWrite=false; renderAll(); return; }
+  S.db = db;
+  if (user){ try { const w = await user.can("data.write"); if (w === false){ S.canWrite=false; S.canWriteKnown=true; notice("Aveți acces doar pentru vizualizare."); } else if (w === true) S.canWriteKnown=true; } catch(_){} }
+  const timer = setTimeout(()=>{ if(!S.loadedM||!S.loadedP) status("Datele nu răspund încă. Verificați conexiunea."); },10000);
+  const done = () => { if (S.loadedM && S.loadedP){ clearTimeout(timer); status("Sincronizat"); } };
+  const onErr = (e) => { clearTimeout(timer); status("Conexiunea la date s-a întrerupt. Reîncărcați pagina."); };
+  db.collection("materials").onSnapshot((snap)=>{
+    S.materials = new Map(snap.docs.map(d=>[d.id, {...d.data()}]));
+    for (const [id] of savers) if (id.startsWith("materials/") && isPending(id)) {} // local edits stay in S.materials via upd()
+    if (!snap.metadata.fromCache) S.loadedM = true; else S.loadedM = S.loadedM || snap.size>0;
+    done();
+    if (S.tab==="mat"){ if (!activeInside("view-mat")) renderMaterials(); }
+    else if (!activeInside("view-calc")) renderCalc(); else { renderSheet(); renderLayerFigures(); renderList(); }
+  }, onErr);
+  db.collection("products").onSnapshot((snap)=>{
+    const next = new Map(snap.docs.map(d=>[d.id, structuredClone(d.data())]));
+    // keep local unsaved edits
+    for (const [id,p] of S.products) if (isPending("products/"+id)) next.set(id,p);
+    S.products = next;
+    if (!snap.metadata.fromCache) S.loadedP = true; else S.loadedP = S.loadedP || snap.size>0;
+    done();
+    if (S.sel && !S.products.has(S.sel)) { S.sel=null; draft=null; }
+    if (S.tab!=="calc") return;
+    const editing = activeInside("view-calc") || (S.sel && isPending("products/"+S.sel));
+    if (!editing){ if (S.sel) draft = structuredClone(S.products.get(S.sel)); renderCalc(); }
+    else renderList();
+  }, onErr);
+  db.collection("accessories").onSnapshot((snap)=>{
+    const next = new Map(snap.docs.map(d=>[d.id, {...d.data()}]));
+    for (const [id,x] of S.accessories) if (isPending("accessories/"+id)) next.set(id,x);
+    S.accessories = next;
+    if (S.tab==="mat"){ if (!activeInside("view-mat")) renderMaterials(); }
+    else if (!activeInside("view-calc")) renderCalc(); else { renderSheet(); renderList(); }
+  }, ()=>{});
+  db.doc("settings/importMap").onSnapshot((d)=>{ if (d.exists && d.data().map) S.importMap = {...d.data().map}; }, ()=>{});
+  db.doc("settings/general").onSnapshot((d)=>{
+    if (d.exists && d.data().currency && !isPending("settings/general")){ S.currency = d.data().currency; $("currency").value = S.currency; if(!activeInside("view-calc")&&!activeInside("view-mat")) renderAll(); }
+  }, ()=>{});
+  $("currency").disabled = !S.canWrite;
+})();
+})();
+</script>
+
+</body>
+</html>

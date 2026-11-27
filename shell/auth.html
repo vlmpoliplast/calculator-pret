@@ -1,0 +1,179 @@
+<style>
+.auth{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center;
+  padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+.auth form,.auth .box{width:100%;max-width:360px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:24px;display:flex;flex-direction:column;gap:14px}
+.auth .logo{display:flex;height:10px;border-radius:3px;overflow:hidden}
+.auth .logo i{flex:1}
+.auth h1{margin:0;font-size:20px}
+.auth p{margin:0;color:var(--muted);font-size:13px}
+.auth .err{color:var(--bad);font-size:13px}
+.auth .ok{color:var(--accent);font-size:13px}
+.auth .link{background:none;border:0;color:var(--accent);padding:0;cursor:pointer;font:inherit;font-size:13px;text-align:left}
+.userbox{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+</style>
+<div id="auth" class="auth">
+  <div class="box" id="auth-wait"><p>Se pornește…</p></div>
+  <form id="auth-login" hidden>
+    <div class="logo" aria-hidden="true"><i style="background:var(--l1);flex:3"></i><i style="background:var(--l2);flex:1"></i><i style="background:var(--l3);flex:5"></i></div>
+    <h1>Calculator preț</h1>
+    <p>Intrați cu contul primit pe email.</p>
+    <label class="f" for="auth-email">Email<input id="auth-email" type="email" autocomplete="username" required></label>
+    <label class="f" for="auth-pass">Parolă<input id="auth-pass" type="password" autocomplete="current-password" required></label>
+    <div class="err" id="auth-err" role="alert"></div>
+    <button class="btn primary" type="submit">Intră</button>
+    <button class="link" type="button" id="auth-forgot">Am uitat parola</button>
+  </form>
+  <form id="auth-setpass" hidden>
+    <h1>Setați parola</h1>
+    <p>Alegeți parola cu care veți intra de acum înainte (minim 8 caractere).</p>
+    <label class="f" for="auth-new">Parolă nouă<input id="auth-new" type="password" autocomplete="new-password" minlength="8" required></label>
+    <div class="err" id="auth-err2" role="alert"></div>
+    <button class="btn primary" type="submit">Salvează parola</button>
+  </form>
+  <div class="box" id="auth-msg" hidden><h1 id="auth-msg-title"></h1><p id="auth-msg-text"></p><button class="btn" type="button" id="auth-msg-out">Ieșire din cont</button></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script>
+(() => {
+"use strict";
+const CFG = window.APP_CONFIG || {};
+const startHash = location.hash;
+const fromInvite = /type=(invite|recovery|signup|magiclink)/.test(startHash);
+let resolveDb, resolveUser;
+const dbP = new Promise(r => resolveDb = r), userP = new Promise(r => resolveUser = r);
+window.claude = { use: (name) => name === "db" ? dbP : name === "user" ? userP : Promise.resolve(null) };
+
+const $ = (id) => document.getElementById(id);
+const panes = ["auth-wait","auth-login","auth-setpass","auth-msg"];
+const show = (id) => { $("auth").hidden = !id; panes.forEach(p => $(p).hidden = p !== id); };
+const message = (title, text, canLogout) => { $("auth-msg-title").textContent = title; $("auth-msg-text").textContent = text; $("auth-msg-out").hidden = !canLogout; show("auth-msg"); };
+
+if (!CFG.supabaseUrl || !CFG.supabaseAnonKey || !window.supabase){
+  message("Configurare incompletă", "Lipsesc datele de conectare la baza de date (config.js) sau biblioteca nu s-a încărcat. Verificați conexiunea la internet.", false);
+  resolveDb(null); resolveUser(null); return;
+}
+const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+let started = false;
+
+function mapErr(e){
+  const code = e && (e.code === "42501" || /row-level security|permission/i.test(e.message||"")) ? "invalid_argument" : "unavailable";
+  return { code, message: (e && e.message) || "eroare" };
+}
+function makeDb(){
+  const cache = new Map(), subs = new Set(); let loaded = false;
+  const coll = (c) => { if (!cache.has(c)) cache.set(c, new Map()); return cache.get(c); };
+  const notify = () => subs.forEach(f => { try { f(); } catch(e){ console.error(e); } });
+  const split = (path) => { const i = path.lastIndexOf("/"); return [path.slice(0,i), path.slice(i+1)]; };
+  const snapDoc = (c,id) => { const d = coll(c).get(id); return { id, exists: d !== undefined, data: () => d, metadata: { fromCache: false, hasPendingWrites: false } }; };
+  const newId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+  const docRef = (path) => { const [c,id] = split(path); return {
+    id, path,
+    get: async () => snapDoc(c,id),
+    set: async (data) => {
+      coll(c).set(id, JSON.parse(JSON.stringify(data))); notify();
+      const { error } = await sb.from("docs").upsert({ collection:c, id, data, updated_at: new Date().toISOString() });
+      if (error) throw mapErr(error);
+    },
+    update: async (data) => docRef(path).set({ ...(coll(c).get(id) || {}), ...data }),
+    delete: async () => {
+      coll(c).delete(id); notify();
+      const { error } = await sb.from("docs").delete().eq("collection", c).eq("id", id);
+      if (error) throw mapErr(error);
+    },
+    onSnapshot(next){ const f = () => { if (loaded) next(snapDoc(c,id)); }; subs.add(f); f(); return () => subs.delete(f); }
+  }; };
+  async function load(){
+    for (let from = 0;; from += 1000){
+      const { data, error } = await sb.from("docs").select("collection,id,data").range(from, from + 999);
+      if (error) throw mapErr(error);
+      data.forEach(r => coll(r.collection).set(r.id, r.data));
+      if (data.length < 1000) break;
+    }
+    loaded = true; notify();
+    sb.channel("docs-live").on("postgres_changes", { event: "*", schema: "public", table: "docs" }, (p) => {
+      if (p.eventType === "DELETE"){ if (p.old && p.old.collection) coll(p.old.collection).delete(p.old.id); }
+      else if (p.new) coll(p.new.collection).set(p.new.id, p.new.data);
+      notify();
+    }).subscribe();
+    // fallback refresh when the tab comes back (phones pause live updates in the background)
+    document.addEventListener("visibilitychange", async () => {
+      if (document.visibilityState !== "visible") return;
+      const { data, error } = await sb.from("docs").select("collection,id,data");
+      if (error || !data) return;
+      cache.clear(); data.forEach(r => coll(r.collection).set(r.id, r.data)); notify();
+    });
+  }
+  return {
+    load,
+    doc: docRef,
+    collection: (c) => ({
+      path: c,
+      doc: (id) => docRef(c + "/" + (id || newId())),
+      onSnapshot(next){
+        const f = () => { if (!loaded) return; const docs = [...coll(c).keys()].map(id => snapDoc(c,id));
+          next({ docs, size: docs.length, empty: !docs.length, metadata: { fromCache: false, hasPendingWrites: false }, docChanges: () => [] }); };
+        subs.add(f); f(); return () => subs.delete(f);
+      }
+    })
+  };
+}
+
+async function start(session){
+  if (started) return; started = true;
+  show("auth-wait");
+  const { data: m } = await sb.from("members").select("role").eq("user_id", session.user.id).maybeSingle();
+  const role = m && m.role;
+  if (!role){ started = false; message("Fără acces", "Contul " + session.user.email + " nu are încă acces la calculator. Cereți administratorului să vă adauge.", true); return; }
+  const db = makeDb();
+  try { await db.load(); }
+  catch(e){ started = false; message("Nu se pot încărca datele", "Verificați conexiunea la internet și reîncărcați pagina.", true); return; }
+  const canWrite = role === "editor" || role === "admin";
+  resolveUser({
+    can: async (k) => k === "data.write" ? canWrite : null,
+    canEdit: async () => role === "admin",
+    isOwner: async () => role === "admin",
+    id: async () => session.user.id
+  });
+  resolveDb(db);
+  show(null);
+  const box = document.createElement("div"); box.className = "userbox";
+  const em = document.createElement("span"); em.textContent = session.user.email + (canWrite ? "" : " · doar vizualizare");
+  const out = document.createElement("button"); out.className = "btn ghost"; out.type = "button"; out.textContent = "Ieșire";
+  out.addEventListener("click", async () => { await sb.auth.signOut(); location.replace(location.pathname); });
+  box.append(em, out);
+  const bar = document.querySelector("header.bar"); if (bar) bar.append(box);
+}
+
+$("auth-login").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("auth-err").textContent = "";
+  const { data, error } = await sb.auth.signInWithPassword({ email: $("auth-email").value.trim(), password: $("auth-pass").value });
+  if (error){ $("auth-err").textContent = /invalid/i.test(error.message) ? "Email sau parolă greșită." : "Nu s-a putut face autentificarea. Încercați din nou."; return; }
+  start(data.session);
+});
+$("auth-forgot").addEventListener("click", async () => {
+  const email = $("auth-email").value.trim();
+  if (!email){ $("auth-err").textContent = "Scrieți emailul, apoi apăsați „Am uitat parola”."; return; }
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  $("auth-err").textContent = error ? "Nu s-a putut trimite emailul. Încercați mai târziu." : "V-am trimis pe email un link pentru parolă nouă.";
+});
+$("auth-setpass").addEventListener("submit", async (e) => {
+  e.preventDefault(); $("auth-err2").textContent = "";
+  const { error } = await sb.auth.updateUser({ password: $("auth-new").value });
+  if (error){ $("auth-err2").textContent = "Parola nu a fost acceptată (minim 8 caractere). Încercați alta."; return; }
+  history.replaceState(null, "", location.pathname);
+  const { data } = await sb.auth.getSession(); start(data.session);
+});
+$("auth-msg-out").addEventListener("click", async () => { await sb.auth.signOut(); location.replace(location.pathname); });
+
+sb.auth.onAuthStateChange((ev) => { if (ev === "PASSWORD_RECOVERY") show("auth-setpass"); });
+(async () => {
+  const { data } = await sb.auth.getSession();
+  if (data.session && fromInvite) show("auth-setpass");
+  else if (data.session) start(data.session);
+  else show("auth-login");
+})();
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+})();
+</script>
