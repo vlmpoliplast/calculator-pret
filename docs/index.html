@@ -845,14 +845,14 @@ function renderFxPanel(){
       h("p",{style:"margin:0 0 10px"}, bnr ? h("span",null,`Curs ${bnr.source||"BNR"}: `,h("strong",{class:"mono",text:`1 EUR = ${fmt(num(bnr.EUR),4)} lei`}),` · ${new Date(bnr.date+"T12:00:00").toLocaleDateString("ro-RO")}`)
         : h("span",{class:"hint",text:"Cursul BNR nu e disponibil aici. Se actualizează automat în versiunea publicată pe GitHub; până atunci puteți scrie un curs manual."})),
       h("div",{class:"row"},
-        h("label",{class:"f",for:"fx-markup"},"Adaos peste BNR (%)",
+        h("label",{class:"f",for:"fx-markup"},"Adaos peste cursul oficial (%)",
           h("input",{id:"fx-markup",type:"number",step:"any",inputmode:"decimal",value:S.fx.markupPct||"",placeholder:"0",disabled:!S.canWrite,
             oninput:(e)=>{ S.fx.markupPct = num(e.target.value); saveFx(); upd(); refreshAfterFx(); }})),
         h("label",{class:"f",for:"fx-manual"},"Curs manual (lei pentru 1 EUR)",
           h("input",{id:"fx-manual",type:"number",step:"any",inputmode:"decimal",value:S.fx.manualRate,placeholder:"gol = folosește BNR",disabled:!S.canWrite,
             oninput:(e)=>{ S.fx.manualRate = e.target.value==="" ? "" : num(e.target.value); S.fx.manualDate = new Date().toISOString(); saveFx(); upd(); refreshAfterFx(); }}))),
       eff,
-      h("p",{class:"hint",text:"Adaosul aproximează cursul de vânzare al băncii (de ex. 1%). Cursul manual are prioritate față de BNR; ștergeți-l ca să reveniți la BNR. Fiecare material și accesoriu are moneda lui, iar prețul de vânzare se afișează în moneda aleasă sus."})));
+      h("p",{class:"hint",text:"Adaosul aproximează cursul de vânzare al băncii: (curs vânzare bancă ÷ curs BNR − 1) × 100, de ex. UniCredit 5,41 ÷ BNR 5,3428 → 1,26%. Cursul oficial vine de la BNR sau, dacă BNR nu răspunde, de la BCE. Cursul manual are prioritate față de BNR; ștergeți-l ca să reveniți la BNR. Fiecare material și accesoriu are moneda lui, iar prețul de vânzare se afișează în moneda aleasă sus."})));
   upd(); return panel;
 }
 function refreshAfterFx(){ renderFxChip(); if (S.tab==="calc"){ renderSheet(); renderLayerFigures(); renderAccFigures(); renderList(); } }
