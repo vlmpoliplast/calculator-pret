@@ -33,6 +33,12 @@ img{max-width:100%}
 .auth .ok{color:var(--accent);font-size:13px}
 .auth .link{background:none;border:0;color:var(--accent);padding:0;cursor:pointer;font:inherit;font-size:13px;text-align:left}
 .userbox{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.userbox{flex-wrap:wrap}
+.leave{position:fixed;inset:0;z-index:60;background:color-mix(in srgb, var(--ink) 45%, transparent);display:flex;align-items:center;justify-content:center;
+  padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(16px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+.leave>div{background:var(--surface);color:var(--ink);border-radius:var(--r);padding:22px;max-width:380px;display:flex;flex-direction:column;gap:12px}
+.leave h2{margin:0;font-size:18px}
+.leave p{margin:0;color:var(--muted);font-size:14px}
 </style>
 <div id="auth" class="auth">
   <div class="box" id="auth-wait"><p>Se pornește…</p></div>
@@ -145,6 +151,8 @@ function makeDb(){
 
 async function start(session){
   if (started) return; started = true;
+  // scriptul rulează înaintea restului paginii; cu login-ul ținut minte, așteptăm să existe și antetul aplicației
+  if (document.readyState === "loading") await new Promise(r => document.addEventListener("DOMContentLoaded", r, { once: true }));
   show("auth-wait");
   const { data: m } = await sb.from("members").select("role").eq("user_id", session.user.id).maybeSingle();
   const role = m && m.role;
@@ -163,11 +171,46 @@ async function start(session){
   show(null);
   const box = document.createElement("div"); box.className = "userbox";
   const em = document.createElement("span"); em.textContent = session.user.email + (canWrite ? "" : " · doar vizualizare");
-  const out = document.createElement("button"); out.className = "btn ghost"; out.type = "button"; out.textContent = "Ieșire";
+  const out = document.createElement("button"); out.className = "btn ghost"; out.type = "button"; out.textContent = "Deconectare";
+  out.title = "Ieșiți din cont. Data viitoare veți avea nevoie de email și parolă.";
   out.addEventListener("click", async () => { await sb.auth.signOut(); location.replace(location.pathname); });
   const guide = document.createElement("a"); guide.href = "ghid.html"; guide.textContent = "Ghid"; guide.className = "btn ghost"; guide.target = "_blank"; guide.rel = "noopener";
-  box.append(em, guide, out);
+  const closeBtn = document.createElement("button"); closeBtn.className = "btn"; closeBtn.type = "button"; closeBtn.textContent = "✕ Închide";
+  closeBtn.title = "Închide aplicația. Rămâneți conectat.";
+  closeBtn.addEventListener("click", closeApp);
+  box.append(em, guide, out, closeBtn);
   const bar = document.querySelector("header.bar"); if (bar) bar.append(box);
+}
+
+// Închide aplicația: întâi așteaptă să se trimită ultimele modificări, apoi închide fereastra.
+// Browserele permit asta în aplicația instalată pe calculator (și de obicei pe Android); pe iPhone sau într-un tab obișnuit nu,
+// așa că atunci arătăm cum se iese.
+async function closeApp(e){
+  const btn = e.currentTarget;
+  if (document.activeElement) document.activeElement.blur();
+  btn.disabled = true; btn.textContent = "Se salvează…";
+  const until = Date.now() + 6000;
+  await new Promise(r => setTimeout(r, 700));
+  while (window.__calcPendingSaves && window.__calcPendingSaves() && Date.now() < until) await new Promise(r => setTimeout(r, 200));
+  window.close();
+  setTimeout(() => { btn.disabled = false; btn.textContent = "✕ Închide"; leaveNote(); }, 400);
+}
+function leaveNote(){
+  let n = $("leave-note");
+  if (!n){
+    n = document.createElement("div"); n.id = "leave-note"; n.className = "leave"; n.setAttribute("role","dialog"); n.setAttribute("aria-modal","true");
+    const box = document.createElement("div");
+    const h = document.createElement("h2"); h.textContent = "Totul e salvat";
+    const p = document.createElement("p");
+    const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+    p.textContent = standalone
+      ? "Telefonul nu permite aplicației să se închidă singură. Ieșiți cu gestul obișnuit: glisați în sus din bara de jos (sau butonul Acasă). Data viitoare o deschideți din iconiță, deja conectat."
+      : "Calculatorul e deschis într-un tab de browser, pe care browserul nu-l lasă să se închidă singur. Închideți tabul din X. Dacă instalați aplicația (vezi Ghidul), butonul Închide funcționează direct.";
+    const ok = document.createElement("button"); ok.className = "btn primary"; ok.type = "button"; ok.textContent = "Am înțeles";
+    ok.addEventListener("click", () => { n.hidden = true; });
+    box.append(h, p, ok); n.append(box); document.body.append(n);
+  }
+  n.hidden = false; n.querySelector("button").focus();
 }
 
 $("auth-login").addEventListener("submit", async (e) => {
@@ -439,6 +482,7 @@ async function flush(path){
   s.busy = false;
   if (s.again){ s.again=false; flush(path); }
 }
+window.__calcPendingSaves = () => [...savers.values()].some(x => x.timer || x.busy);
 function isPending(path){ const s=savers.get(path); return !!(s && (s.timer || s.busy)); }
 function writeError(e){
   const c = e && e.code;

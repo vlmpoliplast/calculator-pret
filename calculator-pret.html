@@ -222,6 +222,7 @@ async function flush(path){
   s.busy = false;
   if (s.again){ s.again=false; flush(path); }
 }
+window.__calcPendingSaves = () => [...savers.values()].some(x => x.timer || x.busy);
 function isPending(path){ const s=savers.get(path); return !!(s && (s.timer || s.busy)); }
 function writeError(e){
   const c = e && e.code;
