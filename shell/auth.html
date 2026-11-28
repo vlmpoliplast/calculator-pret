@@ -142,7 +142,8 @@ async function start(session){
     can: async (k) => k === "data.write" ? canWrite : null,
     canEdit: async () => role === "admin",
     isOwner: async () => role === "admin",
-    id: async () => session.user.id
+    id: async () => session.user.id,
+    email: async () => session.user.email
   });
   resolveDb(db);
   show(null);

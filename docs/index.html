@@ -165,7 +165,8 @@ async function start(session){
     can: async (k) => k === "data.write" ? canWrite : null,
     canEdit: async () => role === "admin",
     isOwner: async () => role === "admin",
-    id: async () => session.user.id
+    id: async () => session.user.id,
+    email: async () => session.user.email
   });
   resolveDb(db);
   show(null);
@@ -322,6 +323,10 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mu
 .plist button:hover{background:var(--sunk)}
 .plist button[aria-current="true"]{background:var(--accent-soft)}
 .plist .pn{font-weight:600}
+.plist .pc{font-size:12px;color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.archtabs{display:flex;gap:4px;padding:8px 8px 0}
+.archtabs button{flex:1;border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:6px;padding:5px 8px;font:500 12px var(--font-ui);cursor:pointer}
+.archtabs button[aria-selected="true"]{background:var(--accent-soft);color:var(--ink);border-color:var(--accent)}
 .plist .ps{font-size:12px;color:var(--muted);font-family:var(--font-num)}
 .search{padding:8px 8px 0}
 .empty{color:var(--muted);padding:18px 14px;font-size:13px}
@@ -414,7 +419,7 @@ tfoot td{font-weight:600;border-bottom:0}
 (() => {
 "use strict";
 const LAYER_COLORS = ["--l1","--l2","--l3","--l4","--l5","--l6","--l7","--l8"];
-const S = { db:null, materials:new Map(), accessories:new Map(), products:new Map(), display:"EUR", legacy:"EUR", fx:{bnr:null,markupPct:0,manualRate:""}, company:{overheadPct:0, wastePct:5}, sel:null, tab:"calc",
+const S = { db:null, materials:new Map(), accessories:new Map(), products:new Map(), offers:new Map(), showArchived:false, isAdmin:false, restore:{file:null,msg:""}, userEmail:"", display:"EUR", legacy:"EUR", fx:{bnr:null,markupPct:0,manualRate:""}, company:{overheadPct:0, wastePct:5}, sel:null, tab:"calc",
   loadedM:false, loadedP:false, canWrite:true, filter:"" };
 let draft = null; // local copy of selected product being edited
 
@@ -560,7 +565,7 @@ function printCalc(p, kgM2, areaPerUnit){
 // ---------- product helpers ----------
 function blankProduct(){
   return { name:"Produs nou", type:"folie", layers:[{id:uid(),materialId:"",thickness:20}], wastePct: num(S.company.wastePct), processingPerKg:0, processingPerM2:0,
-    markupPct:20, widthMm:1000, lengthM:1000, notes:"", updatedAt:new Date().toISOString() };
+    markupPct:20, widthMm:1000, lengthM:1000, notes:"", client:"", aplicatie:"", dataOferta:new Date().toISOString().slice(0,10), updatedAt:new Date().toISOString() };
 }
 function saveDraft(){
   if (!draft || !S.sel) return;
@@ -580,10 +585,10 @@ function renderAccFigures(){
 }
 function sortedAccessories(){ return [...S.accessories.entries()].sort((a,b)=>String(a[1].name||"").localeCompare(String(b[1].name||""),"ro")); }
 const UNIT_LABEL = {m:"m liniar (× lățimea pungii)", buc:"bucată", m2:"m² (× suprafața pungii)"};
-async function newProduct(copyFrom){
+async function newProduct(copyFrom, copyName){
   if (!S.canWrite) return;
   const id = uid();
-  const p = copyFrom ? {...structuredClone(copyFrom), name:(copyFrom.name||"Produs")+" (copie)"} : blankProduct();
+  const p = copyFrom ? {...structuredClone(copyFrom), name: copyName || (copyFrom.name||"Produs")+" (copie)", archived:false} : blankProduct();
   if (!copyFrom){ const first = sortedMaterials()[0]; if (first) p.layers[0].materialId = first[0]; }
   p.updatedAt = new Date().toISOString();
   S.products.set(id, p); select(id);
@@ -599,8 +604,9 @@ function renderCalc(){
   // list
   const listPanel = h("section",{class:"panel"},
     h("div",{class:"hd"}, h("h2",{text:"Produse"}), h("button",{class:"btn primary",onclick:()=>newProduct(),disabled:!S.canWrite||!S.db},"+ Nou")),
-    h("div",{class:"search"}, h("input",{id:"psearch",type:"search",placeholder:"Caută produs…",value:S.filter,"aria-label":"Caută produs",
+    h("div",{class:"search"}, h("input",{id:"psearch",type:"search",placeholder:"Caută produs, client, aplicație…",value:S.filter,"aria-label":"Caută produs, client sau aplicație",
       oninput:(e)=>{S.filter=e.target.value; renderList();}})),
+    refs.archTabs = h("div",{class:"archtabs",role:"tablist","aria-label":"Produse active sau arhivate"}),
     refs.list = h("ul",{class:"plist"}));
   root.append(listPanel);
   // editor
@@ -611,14 +617,20 @@ function renderCalc(){
 function renderList(){
   const ul = refs.list; if (!ul) return; ul.replaceChildren();
   if (!S.loadedP){ ul.append(h("li",{class:"empty",text:"Se încarcă produsele…"})); return; }
-  const q = S.filter.trim().toLowerCase();
-  const items = [...S.products.entries()].filter(([,p])=>!q||String(p.name||"").toLowerCase().includes(q))
+  const q = normKey(S.filter);
+  const nArch = [...S.products.values()].filter(p=>p.archived).length;
+  if (refs.archTabs){ refs.archTabs.replaceChildren(
+    h("button",{role:"tab","aria-selected":String(!S.showArchived),onclick:()=>{ S.showArchived=false; renderList(); }},"Active"),
+    h("button",{role:"tab","aria-selected":String(S.showArchived),onclick:()=>{ S.showArchived=true; renderList(); }},`Arhivă (${nArch})`)); }
+  const items = [...S.products.entries()].filter(([,p])=>!!p.archived===S.showArchived)
+    .filter(([,p])=>!q || [p.name,p.client,p.aplicatie].some(v=>normKey(v).includes(q)))
     .sort((a,b)=>String(a[1].name||"").localeCompare(String(b[1].name||""),"ro"));
-  if (!items.length){ ul.append(h("li",{class:"empty"}, q ? "Niciun produs găsit." : h("span",null,h("strong",null,"Niciun produs încă."), " Apăsați „+ Nou” pentru prima rețetă."))); return; }
+  if (!items.length){ ul.append(h("li",{class:"empty"}, q ? "Niciun produs găsit." : S.showArchived ? "Arhiva e goală. Produsele arhivate apar aici și pot fi reactivate oricând." : h("span",null,h("strong",null,"Niciun produs încă."), " Apăsați „+ Nou” pentru prima rețetă."))); return; }
   for (const [id,p] of items){
     const r = calc(id===S.sel && draft ? draft : p);
     ul.append(h("li",null, h("button",{"aria-current":id===S.sel?"true":"false",onclick:()=>select(id)},
       h("span",{class:"pn",text:p.name||"Fără nume"}),
+      (p.client||p.aplicatie) ? h("span",{class:"pc",text:[p.client,p.aplicatie].filter(Boolean).join(" · ")}) : null,
       h("span",{class:"ps",text: r.bag
         ? `${p.type==="coala"?"coală":"pungă"}${p.print&&p.print.on?" imp.":""} · ${fmt(r.thick,0)} µm · ${fmt(r.bag.priceBag*1000,2)} ${cur()}/1000 buc`
         : `${(p.layers||[]).length} str · ${fmt(r.thick,0)} µm · ${fmt(r.priceKg,2)} ${cur()}/kg`}))));
@@ -644,9 +656,20 @@ function renderEditor(){
     h("input",{class:"pname",value:draft.name,"aria-label":"Nume produs",disabled:!S.canWrite,id:"f-name",
       oninput:(e)=>{draft.name=e.target.value; saveDraft();}}),
     h("button",{class:"btn ghost",onclick:()=>newProduct(draft),disabled:!S.canWrite,title:"Creează o copie a acestui produs"},"Duplică"),
-    S.canWrite ? armDelete(h("button",{class:"btn ghost danger"},"Șterge"),"Confirmă ștergerea",()=>{
+    !S.canWrite ? null : draft.archived
+      ? h("button",{class:"btn ghost",title:"Readuce produsul în lista activă",onclick:()=>{ draft.archived=false; saveDraft(); S.showArchived=false; renderCalc(); }},"Reactivează")
+      : h("button",{class:"btn ghost",title:"Scoate produsul din lista activă. Îl găsiți oricând în Arhivă.",onclick:()=>{ draft.archived=true; draft.archivedAt=new Date().toISOString(); saveDraft(); select(null); toast("Mutat în Arhivă"); }},"Arhivează"),
+    S.isAdmin && draft.archived ? armDelete(h("button",{class:"btn ghost danger"},"Șterge"),"Șterge definitiv",()=>{
       S.products.delete(id); delDoc("products/"+id); select(null); }) : null));
   const bd = h("div",{class:"bd"}); ed.append(bd);
+  if (draft.archived) bd.append(h("p",{class:"note",style:"margin:0 0 14px"},`Produs arhivat${draft.archivedAt?" pe "+new Date(draft.archivedAt).toLocaleDateString("ro-RO"):""}. Apăsați „Reactivează” ca să-l readuceți în lista activă.`));
+
+  // client & ofertă
+  { const tf = (label, key, type="text", ph="") => h("label",{class:"f",for:"c-"+key}, label,
+      h("input",{id:"c-"+key,type,value:draft[key]||"",placeholder:ph,disabled:!S.canWrite,list: key==="client" ? "clients-dl" : null,
+        oninput:(e)=>{ draft[key]=e.target.value; saveDraft(); }}));
+    const dl = h("datalist",{id:"clients-dl"}, [...new Set([...S.products.values()].map(p=>p.client).filter(Boolean))].sort().map(c=>h("option",{value:c})));
+    bd.append(h("div",{class:"row",style:"margin-bottom:14px"}, tf("Client","client","text","nume client"), tf("Aplicație","aplicatie","text","ex. cafea, pâine, legume"), tf("Data ofertei","dataOferta","date"), dl)); }
 
   // product type
   const setType = (t) => { if (draft.type===t) return; draft.type=t;
@@ -768,6 +791,7 @@ function renderEditor(){
   }
   bd.append(h("div",{class:"sect"}, h("label",{class:"f",for:"f-notes"},"Observații",
     h("textarea",{id:"f-notes",rows:"2",disabled:!S.canWrite,oninput:(e)=>{draft.notes=e.target.value; saveDraft();}}, draft.notes||""))));
+  refs.history = h("div",{class:"sect",id:"history"}); bd.append(refs.history); renderHistory();
   renderAccFigures();
 }
 function renderXsec(){
@@ -840,8 +864,63 @@ function renderSheet(){
   s.append(splitNote(r.priceKg, r.costKg, r.priceKg*r.o, c, "/kg"));
   s.append(h("p",{class:"hint",style:"padding:0 14px 14px;margin-top:-8px",text:"Gramaj = grosime (µm) × densitate (g/cm³)."}));
   s.append(h("p",{class:"hint",style:"padding:0 14px 14px;margin-top:-8px",text: fxRate()>0 ? `Curs: ${fxText()} (${fxSource()}).` : "Lipsește cursul EUR/lei: prețurile în altă monedă decât cea afișată nu se pot converti. Setați cursul în tabul Materiale."}));
+  s.append(offerBar());
 }
 
+// ---------- istoric oferte ----------
+// O ofertă îngheață prețul de azi: produsul complet, prețurile materialelor folosite, cursul și setările firmei.
+function offerSummary(r, p){
+  return r.bag ? { unit:"1000 buc", price: r.bag.priceBag*1000, priceMin: r.bag.beBag*1000, cost: r.bag.costBag*1000 }
+               : { unit:"kg", price: r.priceKg, priceMin: r.beKg, cost: r.costKg };
+}
+async function saveOffer(btn){
+  if (!draft || !S.db || !S.canWrite) return;
+  const r = calc(draft), sum = offerSummary(r, draft);
+  if (!Number.isFinite(sum.price)){ toast("Prețul nu e complet. Verificați materialele și cursul."); return; }
+  const mats = {}; for (const l of draft.layers||[]){ const m = S.materials.get(l.materialId); if (m) mats[l.materialId] = {...m}; }
+  const accs = {}; for (const a of draft.acc||[]){ const x = S.accessories.get(a.accId); if (x) accs[a.accId] = {...x}; }
+  const o = { productId:S.sel, productName:draft.name||"", client:draft.client||"", aplicatie:draft.aplicatie||"", createdAt:new Date().toISOString(),
+    by:S.userEmail||"", currency:S.display, rate:fxRate(), rateSource:fxSource(), overheadPct:num(S.company.overheadPct),
+    unit:sum.unit, price:sum.price, priceMin:sum.priceMin, cost:sum.cost, product:structuredClone(draft), materials:mats, accessories:accs };
+  btn.disabled = true;
+  try { const id = uid(); S.offers.set(id, o); await S.db.doc("offers/"+id).set(o); toast("Oferta a fost salvată în istoric"); renderHistory(); }
+  catch(e){ writeError(e); }
+  btn.disabled = false;
+}
+function renderHistory(){
+  const box = refs.history; if (!box || !draft) return; box.replaceChildren();
+  const list = [...S.offers.entries()].filter(([,o])=>o.productId===S.sel).sort((a,b)=>String(b[1].createdAt).localeCompare(String(a[1].createdAt)));
+  box.append(h("h3",{text:`Istoric oferte (${list.length})`}));
+  if (!list.length){ box.append(h("p",{class:"hint",text:"Nicio ofertă salvată. Când trimiteți prețul unui client, apăsați „Salvează oferta” (sub preț): se păstrează prețul, cursul și prețurile materialelor din ziua respectivă."})); return; }
+  const now = offerSummary(calc(draft), draft);
+  const tb = h("tbody");
+  for (const [oid,o] of list){
+    const cl = CUR_LABEL[o.currency] || o.currency;
+    const today = convTo(now.price, S.display, o.currency);
+    const diff = o.price > 0 && Number.isFinite(today) ? (today/o.price - 1)*100 : NaN;
+    tb.append(h("tr",null,
+      h("td",null, h("div",{class:"mono",text:new Date(o.createdAt).toLocaleDateString("ro-RO")}), o.by ? h("div",{class:"hint",style:"margin:0",text:o.by}) : null),
+      h("td",{text:o.client||"—"}),
+      h("td",{class:"r num",text:`${fmt(o.price,2)} ${cl}/${o.unit}`}),
+      h("td",{class:"r num",text: Number.isFinite(today) ? `${fmt(today,2)} ${cl}` : "—"}),
+      h("td",{class:"r num "+(diff>0.05?"up":diff<-0.05?"down":""),text: Number.isFinite(diff) ? (diff>0?"+":"")+fmt(diff,1)+"%" : "—"}),
+      h("td",{class:"acts"},
+        h("button",{class:"btn ghost",title:"Creează un produs nou exact ca în ofertă",disabled:!S.canWrite,
+          onclick:()=>newProduct(o.product, `${o.productName} (oferta ${new Date(o.createdAt).toLocaleDateString("ro-RO")})`)},"Copiază"),
+        S.isAdmin ? armDelete(h("button",{class:"btn ghost danger","aria-label":"Șterge oferta"},"✕"),"Sigur?",async()=>{
+          S.offers.delete(oid); renderHistory(); await delDoc("offers/"+oid); }) : null)));
+  }
+  box.append(h("div",{class:"tbl-wrap"}, h("table",null,
+    h("thead",null,h("tr",null,h("th",null,"Data"),h("th",null,"Client"),h("th",{class:"r"},"Preț oferit"),h("th",{class:"r"},"Azi"),h("th",{class:"r"},"Dif."),h("th",null,""))), tb)),
+    h("p",{class:"hint",text:"„Azi” = prețul produsului cu materialele, cursul și setările de acum. „Copiază” refolosește exact structura și costurile din ofertă."}));
+}
+
+function offerBar(){
+  const b = h("button",{class:"btn primary",disabled:!S.canWrite||!S.db,title:"Păstrează în istoric prețul de azi al acestui produs"},"Salvează oferta");
+  b.addEventListener("click",()=>saveOffer(b));
+  return h("div",{style:"padding:0 14px 14px;display:flex;flex-direction:column;gap:6px"}, b,
+    h("span",{class:"hint",style:"margin:0",text:"Prețul de azi intră în istoricul produsului, cu data și clientul."}));
+}
 // împărțirea prețului de vânzare: cost direct + cheltuieli fabrică + profit
 function splitNote(price, cost, overhead, c, suffix){
   const profit = price - cost - overhead, pct = price > 0 ? profit/price*100 : NaN;
@@ -850,9 +929,89 @@ function splitNote(price, cost, overhead, c, suffix){
     : `Marja pe prețul de vânzare: ${fmt(pct,1)}%. Cheltuielile fabricii nu sunt setate (tabul Materiale → Setări firmă).`;
   return h("p",{class:"hint",style:"padding:0 14px 14px",text:txt});
 }
+// ---------- backup ----------
+function allDocs(){
+  const out = [];
+  const add = (c, map) => { for (const [id, d] of map) out.push({collection:c, id, data:d}); };
+  add("materials", S.materials); add("accessories", S.accessories); add("products", S.products); add("offers", S.offers);
+  out.push({collection:"settings", id:"company", data:{overheadPct:num(S.company.overheadPct), wastePct:num(S.company.wastePct), lastBackupAt:S.company.lastBackupAt||""}});
+  out.push({collection:"settings", id:"fx", data:{markupPct:num(S.fx.markupPct), manualRate:S.fx.manualRate, manualDate:S.fx.manualDate||""}});
+  out.push({collection:"settings", id:"importMap", data:{map:S.importMap||{}}});
+  out.push({collection:"settings", id:"general", data:{currency: S.legacy}});
+  return out;
+}
+function downloadBackup(){
+  const now = new Date(), docs = allDocs();
+  const blob = new Blob([JSON.stringify({app:"calculator-pret", version:1, exportedAt:now.toISOString(), docs}, null, 1)], {type:"application/json"});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = `backup-calculator-pret-${now.toISOString().slice(0,10)}.json`;
+  document.body.append(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+  if (S.canWrite){ S.company.lastBackupAt = now.toISOString(); scheduleSave("settings/company", () => ({overheadPct:num(S.company.overheadPct), wastePct:num(S.company.wastePct), lastBackupAt:S.company.lastBackupAt}), 0); }
+  toast(`Backup descărcat: ${docs.length} înregistrări`);
+}
+function restoreMsg(m){ S.restore.msg = m; const el = $("restore-status"); if (el) el.textContent = m; }
+async function restoreBackup(){
+  const file = S.restore.file; S.restore.file = null; renderBackupButtons();
+  let j; try { j = JSON.parse(await file.text()); } catch(_){ restoreMsg("Fișierul nu e un backup valid."); return; }
+  if (!j || j.app !== "calculator-pret" || !Array.isArray(j.docs)){ restoreMsg("Fișierul nu e un backup al calculatorului."); return; }
+  restoreMsg(`Se restaurează ${j.docs.length} înregistrări…`);
+  let n = 0;
+  try { for (const d of j.docs){ if (!d || !d.collection || !d.id || typeof d.data !== "object") continue; await S.db.doc(d.collection+"/"+d.id).set(d.data); n++; } }
+  catch(e){ writeError(e); restoreMsg(`Oprit după ${n} înregistrări. Verificați conexiunea și încercați din nou.`); return; }
+  restoreMsg(`Restaurat: ${n} înregistrări din backupul din ${new Date(j.exportedAt).toLocaleString("ro-RO")}.`);
+}
+// Excel cu produsele (prețuri calculate azi, în lei și EUR), materialele, accesoriile și ofertele
+async function downloadExcel(btn){
+  btn.disabled = true; const old = btn.textContent; btn.textContent = "Se pregătește…";
+  try {
+    const X = await loadXLSX();
+    const saved = S.display, typeName = {folie:"Folie", punga:"Pungă / sac", coala:"Coală"};
+    const priceIn = (p, cur) => { S.display = cur; const r = calc(p); S.display = saved;
+      return r.bag ? {u:"1000 buc", min:r.bag.beBag*1000, pr:r.bag.priceBag*1000, cost:r.bag.costBag*1000} : {u:"kg", min:r.beKg, pr:r.priceKg, cost:r.costKg}; };
+    const r2 = (v) => Number.isFinite(v) ? Math.round(v*10000)/10000 : "";
+    const prod = [...S.products.values()].sort((a,b)=>String(a.name).localeCompare(String(b.name),"ro")).map(p => {
+      const L = priceIn(p,"RON"), E = priceIn(p,"EUR"), r = calc(p);
+      return {"Produs":p.name, "Client":p.client||"", "Aplicație":p.aplicatie||"", "Tip":typeName[p.type||"folie"], "Arhivat":p.archived?"da":"",
+        "Structură":(p.layers||[]).map(l=>`${(S.materials.get(l.materialId)||{}).name||"?"} ${num(l.thickness)}µm`).join(" / "),
+        "Grosime µm":r2(r.thick), "Gramaj g/m²":r2(r.gsm), "Unitate preț":L.u,
+        "Cost direct lei":r2(L.cost), "Preț minim lei":r2(L.min), "Preț vânzare lei":r2(L.pr),
+        "Cost direct EUR":r2(E.cost), "Preț minim EUR":r2(E.min), "Preț vânzare EUR":r2(E.pr),
+        "Adaos %":num(p.markupPct), "Pierderi %":num(p.wastePct), "Imprimat":p.print&&p.print.on?"da":"", "Data ofertei":p.dataOferta||"" }; });
+    const mat = sortedMaterials().map(([,m]) => ({"Material":m.name, "Cod":m.code||"", "Densitate g/cm³":num(m.density), "Preț":num(m.price), "Monedă":CUR_LABEL[itemCur(m)], "Unitate":m.priceUnit==="m2"?"m²":"kg", "Actualizat":m.priceUpdatedAt?new Date(m.priceUpdatedAt).toLocaleDateString("ro-RO"):"", "Sursa":m.priceSource||""}));
+    const acc = sortedAccessories().map(([,x]) => ({"Accesoriu":x.name, "Se calculează pe":x.unit==="m"?"m liniar":x.unit==="m2"?"m²":"bucată", "Preț":num(x.price), "Monedă":CUR_LABEL[itemCur(x)]}));
+    const off = [...S.offers.values()].sort((a,b)=>String(b.createdAt).localeCompare(String(a.createdAt))).map(o => ({"Data":new Date(o.createdAt).toLocaleDateString("ro-RO"), "Produs":o.productName, "Client":o.client||"", "Aplicație":o.aplicatie||"", "Preț oferit":r2(o.price), "Monedă":CUR_LABEL[o.currency]||o.currency, "Unitate":o.unit, "Preț minim":r2(o.priceMin), "Curs EUR":r2(o.rate), "Salvată de":o.by||""}));
+    const wb = X.utils.book_new();
+    const sheet = (rows, name) => { const ws = X.utils.json_to_sheet(rows.length ? rows : [{"(gol)":""}]); ws["!cols"] = Object.keys(rows[0]||{a:1}).map(k=>({wch: Math.min(Math.max(k.length, ...rows.map(r=>String(r[k]??"").length))+2, 60)})); X.utils.book_append_sheet(wb, ws, name); };
+    sheet(prod,"Produse"); sheet(mat,"Materiale"); sheet(acc,"Accesorii"); sheet(off,"Oferte");
+    sheet([{"Curs folosit":fxText(), "Sursa":fxSource(), "Cheltuieli fabrică %":num(S.company.overheadPct), "Exportat":new Date().toLocaleString("ro-RO")}], "Info");
+    X.writeFile(wb, `calculator-pret-${new Date().toISOString().slice(0,10)}.xlsx`);
+    toast("Excel descărcat");
+  } catch(e){ toast("Nu s-a putut crea fișierul Excel. Verificați conexiunea și încercați din nou."); }
+  btn.disabled = false; btn.textContent = old;
+}
+function renderBackupButtons(){
+  const c = $("restore-confirm"); if (c) c.hidden = !S.restore.file;
+}
+function backupBox(){
+  const last = S.company.lastBackupAt ? new Date(S.company.lastBackupAt) : null;
+  const days = last ? Math.floor((Date.now()-last)/864e5) : null;
+  const status = h("span",{class:"hint",id:"restore-status",style:"margin:0",text:S.restore.msg});
+  const box = h("div",{class:"sect"}, h("h3",{text:"Siguranța datelor"}),
+    h("p",{class:"hint",style:"margin:0 0 8px",text: last ? `Ultimul backup descărcat: ${last.toLocaleDateString("ro-RO")}${days>7?` (acum ${days} zile — descărcați unul nou)`:""}.` : "Nu s-a descărcat încă niciun backup. Recomandat: o dată pe săptămână, păstrat pe calculatorul firmei."}),
+    h("div",{class:"row",style:"align-items:center"},
+      h("div",{style:"flex:0 0 auto"}, h("button",{class:"btn",type:"button",onclick:downloadBackup},"Descarcă backup")),
+      h("div",{style:"flex:0 0 auto"}, h("button",{class:"btn",type:"button",onclick:(e)=>downloadExcel(e.currentTarget)},"Descarcă Excel"))));
+  if (S.isAdmin){
+    const fi = h("input",{type:"file",accept:".json,application/json",id:"restore-file",style:"display:none",onchange:(e)=>{ const f=e.target.files[0]; if (f){ S.restore.file=f; restoreMsg(`Ales: ${f.name}. Apăsați „Confirmă restaurarea”.`); renderBackupButtons(); } }});
+    const confirmBtn = h("button",{class:"btn danger",id:"restore-confirm",type:"button",hidden:!S.restore.file,onclick:()=>{ if (S.restore.file) restoreBackup(); }},"Confirmă restaurarea");
+    box.lastChild.append(h("div",{style:"flex:0 0 auto"}, fi, h("button",{class:"btn",type:"button",onclick:()=>fi.click()},"Restaurează din backup…")), h("div",{style:"flex:0 0 auto"}, confirmBtn));
+  }
+  box.append(status, h("p",{class:"hint",text:"Backupul conține materialele, accesoriile, produsele, ofertele și setările. Restaurarea (doar administratorul) readuce înregistrările din fișier peste cele actuale, fără să le șteargă pe celelalte. Ștergerea definitivă o poate face doar administratorul; colegii arhivează."}));
+  return box;
+}
 function renderCompanyPanel(){
   const C = S.company;
-  const save = () => { scheduleSave("settings/company", () => ({overheadPct: num(C.overheadPct), wastePct: num(C.wastePct)})); refreshAfterFx(); };
+  const save = () => { scheduleSave("settings/company", () => ({overheadPct: num(C.overheadPct), wastePct: num(C.wastePct), lastBackupAt: C.lastBackupAt||""})); refreshAfterFx(); };
   return h("section",{class:"panel",id:"company-panel",style:"margin-bottom:14px"},
     h("div",{class:"hd"}, h("h2",{text:"Setări firmă"})),
     h("div",{class:"bd"},
@@ -863,7 +1022,8 @@ function renderCompanyPanel(){
         h("label",{class:"f",for:"co-waste"},"Pierderi implicite pentru produse noi (% din material)",
           h("input",{id:"co-waste",type:"number",step:"any",min:"0",inputmode:"decimal",value:C.wastePct ?? "",placeholder:"5",disabled:!S.canWrite,
             oninput:(e)=>{ C.wastePct = num(e.target.value); save(); }}))),
-      h("p",{class:"hint",text:"Preț minim = cost direct ÷ (1 − cheltuieli fabrică). Sub prețul minim, vânzarea nu acoperă cheltuielile fabricii. Preț de vânzare = preț minim × (1 + adaos). Pierderile implicite se pun la produsele noi; la fiecare produs le puteți schimba separat."})));
+      h("p",{class:"hint",text:"Preț minim = cost direct ÷ (1 − cheltuieli fabrică). Sub prețul minim, vânzarea nu acoperă cheltuielile fabricii. Preț de vânzare = preț minim × (1 + adaos). Pierderile implicite se pun la produsele noi; la fiecare produs le puteți schimba separat."}),
+      backupBox()));
 }
 
 // prețul și în cealaltă monedă, sub prețul mare
@@ -919,6 +1079,7 @@ function renderBagSheet(s, r, c){
   s.append(splitNote(b.priceBag*1000, b.costBag*1000, b.overheadBag*1000, c, " la 1000 buc"));
   s.append(h("p",{class:"hint",style:"padding:0 14px 14px;margin-top:-8px",text:"Greutatea nu include accesoriile (bandă, ziplock)."}));
   s.append(h("p",{class:"hint",style:"padding:0 14px 14px;margin-top:-8px",text: fxRate()>0 ? `Curs: ${fxText()} (${fxSource()}).` : "Lipsește cursul EUR/lei: prețurile în altă monedă decât cea afișată nu se pot converti. Setați cursul în tabul Materiale."}));
+  s.append(offerBar());
 }
 
 function curSelect(value, id, onChange){
@@ -996,7 +1157,7 @@ function renderMaterials(){
       h("td",{class:"used",title:m.priceSource?`Sursa: ${m.priceSource}`:"",text:m.priceUpdatedAt?new Date(m.priceUpdatedAt).toLocaleDateString("ro-RO"):"—"}),
       h("td",null, h("input",{value:m.note||"",placeholder:"furnizor…",disabled:!S.canWrite,"aria-label":"Notă",id:"m-n-"+id,oninput:(e)=>upd("note",e.target.value)})),
       h("td",{class:"used",text: n ? `în ${n} strat${n>1?"uri":""}` : "nefolosit"}),
-      h("td",{class:"acts"}, S.canWrite ? armDelete(h("button",{class:"btn ghost danger","aria-label":"Șterge material"},"✕"),"Sigur?",()=>{
+      h("td",{class:"acts"}, S.isAdmin ? armDelete(h("button",{class:"btn ghost danger","aria-label":"Șterge material"},"✕"),"Sigur?",()=>{
         S.materials.delete(id); delDoc("materials/"+id); renderMaterials(); }) : null)));
   }
   bd.append(h("div",{class:"tbl-wrap"},h("table",{class:"mats"},
@@ -1031,7 +1192,7 @@ function renderAccessoriesPanel(){
       h("td",null, curSelect(itemCur(x), "x-cur-"+id, (v)=>{ upd("currency",v); renderMaterials(); })),
       h("td",null, h("input",{id:"x-n-"+id,value:x.note||"",placeholder:"furnizor, cod…",disabled:!S.canWrite,"aria-label":"Notă",oninput:(e)=>upd("note",e.target.value)})),
       h("td",{class:"used",text: n ? `în ${n} pung${n>1?"i":"ă"}` : "nefolosit"}),
-      h("td",{class:"acts"}, S.canWrite ? armDelete(h("button",{class:"btn ghost danger","aria-label":"Șterge accesoriu"},"✕"),"Sigur?",()=>{
+      h("td",{class:"acts"}, S.isAdmin ? armDelete(h("button",{class:"btn ghost danger","aria-label":"Șterge accesoriu"},"✕"),"Sigur?",()=>{
         S.accessories.delete(id); delDoc("accessories/"+id); renderMaterials(); }) : null)));
   }
   bd.append(h("div",{class:"tbl-wrap"},h("table",{class:"mats"},
@@ -1382,6 +1543,8 @@ renderAll();
   const [db, user] = await Promise.all([c?.use?.("db") ?? null, c?.use?.("user") ?? null]);
   if (!db){ notice("Datele comune nu sunt disponibile. Verificați că sunteți conectat și reîncărcați pagina."); status(""); S.loadedM=S.loadedP=true; S.canWrite=false; renderAll(); return; }
   S.db = db;
+  if (user && user.email){ try { S.userEmail = (await user.email()) || ""; } catch(_){} }
+  if (user && user.canEdit){ try { S.isAdmin = !!(await user.canEdit()); } catch(_){} }
   if (user){ try { const w = await user.can("data.write"); if (w === false){ S.canWrite=false; S.canWriteKnown=true; notice("Aveți acces doar pentru vizualizare."); } else if (w === true) S.canWriteKnown=true; } catch(_){} }
   const timer = setTimeout(()=>{ if(!S.loadedM||!S.loadedP) status("Datele nu răspund încă. Verificați conexiunea."); },10000);
   const done = () => { if (S.loadedM && S.loadedP){ clearTimeout(timer); status("Sincronizat"); } };
@@ -1418,9 +1581,13 @@ renderAll();
   db.doc("settings/general").onSnapshot((d)=>{
     if (d.exists && d.data().currency){ S.legacy = normCur(d.data().currency) || "EUR"; if(!activeInside("view-calc")&&!activeInside("view-mat")) renderAll(); }
   }, ()=>{});
+  db.collection("offers").onSnapshot((snap)=>{
+    S.offers = new Map(snap.docs.map(d=>[d.id, d.data()]));
+    if (S.tab==="calc" && !activeInside("view-calc")) renderHistory();
+  }, ()=>{});
   db.doc("settings/company").onSnapshot((d)=>{
     if (!d.exists || isPending("settings/company")) return;
-    const x = d.data(); S.company.overheadPct = num(x.overheadPct); S.company.wastePct = x.wastePct==null ? 5 : num(x.wastePct);
+    const x = d.data(); S.company.overheadPct = num(x.overheadPct); S.company.wastePct = x.wastePct==null ? 5 : num(x.wastePct); S.company.lastBackupAt = x.lastBackupAt || "";
     refreshAfterFx(); if (S.tab==="mat" && !activeInside("view-mat")) renderMaterials();
   }, ()=>{});
   db.doc("settings/fx").onSnapshot((d)=>{
