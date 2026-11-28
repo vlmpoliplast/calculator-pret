@@ -107,6 +107,11 @@ tfoot td{font-weight:600;border-bottom:0}
 .mats td input,.mats td select{min-width:80px}
 .mats td.nm input{min-width:180px}
 .mats .used{font-size:12px;color:var(--muted);white-space:nowrap}
+.catalog{border:1px solid var(--accent);border-radius:var(--r);padding:14px;margin-bottom:12px;background:var(--sunk)}
+.catgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.catgrid b{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:4px}
+.catitem{display:flex;align-items:center;gap:4px;font-size:14px;padding:2px 0;cursor:pointer}
+.catitem input{width:auto}
 .imp{margin-bottom:14px;border-color:var(--accent)}
 .imp .steps{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
 @media (max-width:720px){.imp .steps{grid-template-columns:1fr}}
@@ -214,7 +219,46 @@ function armDelete(btn, label, fn){
   });
   return btn;
 }
-function sortedMaterials(){ return [...S.materials.entries()].sort((a,b)=>String(a[1].name||"").localeCompare(String(b[1].name||""),"ro")); }
+const FAMILIES = ["BOPP","CPP","PET","OPA / PA","LDPE","LLDPE","MDPE","HDPE","Coex / barieră","Aluminiu","Hârtie / Kraft","Adeziv","Cerneală / lac","Altele"];
+function famOf(m){
+  if (m && m.family && FAMILIES.includes(m.family)) return m.family;
+  const n = normKey(m && m.name);
+  if (/cpp/.test(n)) return "CPP";
+  if (/bopp|\bopp\b|\bpp\b/.test(n)) return "BOPP";
+  if (/evoh|coex|barier|mdo/.test(n)) return "Coex / barieră";
+  if (/\bpet\b|pet /.test(n+" ")) return "PET";
+  if (/opa|bopa|\bpa\b|poliamid/.test(n)) return "OPA / PA";
+  if (/lldpe/.test(n)) return "LLDPE";
+  if (/mdpe/.test(n)) return "MDPE";
+  if (/hdpe/.test(n)) return "HDPE";
+  if (/ldpe|\bpe\b/.test(n)) return "LDPE";
+  if (/alu|alumin/.test(n)) return "Aluminiu";
+  if (/hartie|kraft|paper/.test(n)) return "Hârtie / Kraft";
+  if (/adeziv/.test(n)) return "Adeziv";
+  if (/cernea|\blac\b/.test(n)) return "Cerneală / lac";
+  return "Altele";
+}
+// tipuri uzuale cu densitatea tipică (g/cm³); se verifică în fișa tehnică a furnizorului
+const CATALOG = [
+  ["BOPP","BOPP transparent",0.91],["BOPP","BOPP mat",0.91],["BOPP","BOPP metalizat",0.91],["BOPP","BOPP alb sidefat (cavitat)",0.65],
+  ["BOPP","BOPP alb opac",0.95],["BOPP","BOPP termosudabil",0.91],["BOPP","BOPP anti-fog",0.91],
+  ["CPP","CPP transparent",0.90],["CPP","CPP metalizat",0.90],["CPP","CPP alb",0.92],
+  ["PET","PET transparent",1.39],["PET","PET metalizat",1.40],["PET","PET mat",1.40],["PET","PET barieră (AlOx/SiOx)",1.40],
+  ["OPA / PA","OPA (BOPA)",1.14],
+  ["LDPE","LDPE natur",0.92],["LDPE","LDPE alb",0.94],["LDPE","LDPE negru",0.94],["LDPE","LDPE color",0.93],["LDPE","LDPE coex",0.92],["LDPE","LDPE reciclat",0.93],
+  ["LLDPE","LLDPE",0.918],["MDPE","MDPE",0.935],["HDPE","HDPE natur",0.95],["HDPE","HDPE alb",0.96],
+  ["Coex / barieră","PE/EVOH/PE coex",0.95],["Coex / barieră","MDO-PE",0.94],
+  ["Aluminiu","Folie aluminiu",2.71],["Hârtie / Kraft","Hârtie kraft",0.75],
+  ["Adeziv","Adeziv laminare solvent-free",1.10],["Adeziv","Adeziv laminare pe bază de solvent",1.10],
+  ["Cerneală / lac","Cerneală (strat uscat)",1.30],["Cerneală / lac","Lac de protecție",1.10]
+];
+function sortedMaterials(){ return [...S.materials.entries()].sort((a,b)=> (FAMILIES.indexOf(famOf(a[1]))-FAMILIES.indexOf(famOf(b[1]))) || String(a[1].name||"").localeCompare(String(b[1].name||""),"ro")); }
+function materialOptions(selectedId){
+  const groups = new Map(); for (const [mid,m] of sortedMaterials()){ const f = famOf(m); if (!groups.has(f)) groups.set(f, []); groups.get(f).push([mid,m]); }
+  return [...groups].map(([f, list]) => h("optgroup",{label:f}, list.map(([mid,m]) => { const o = h("option",{value:mid},
+    `${m.name} · ${fmt(num(m.density),3)} g/cm³ · ${num(m.price)>0 ? fmt(num(m.price),2)+" "+CUR_LABEL[itemCur(m)]+"/"+(m.priceUnit==="m2"?"m²":"kg") : "fără preț"}`);
+    if (mid===selectedId) o.selected = true; return o; })));
+}
 
 // ---------- saving: one write at a time per doc, debounced ----------
 const savers = new Map();
@@ -438,7 +482,7 @@ function renderEditor(){
     const sel = h("select",{class:"mat","aria-label":`Material strat ${i+1}`,disabled:!S.canWrite,id:"f-mat-"+l.id,
       onchange:(e)=>{ l.materialId=e.target.value; saveDraft(); }},
       h("option",{value:""},"— alegeți materialul —"),
-      sortedMaterials().map(([mid,m]) => { const o=h("option",{value:mid},`${m.name} · ${fmt(num(m.density),3)} g/cm³ · ${fmt(num(m.price),2)} ${CUR_LABEL[itemCur(m)]}/${m.priceUnit==="m2"?"m²":"kg"}`); if(mid===l.materialId) o.selected=true; return o; }));
+      materialOptions(l.materialId));
     if (l.materialId && !S.materials.has(l.materialId)) sel.prepend(h("option",{value:l.materialId,selected:true},"⚠ material șters"));
     const th = h("input",{type:"number",class:"th",min:"0",step:"any",inputmode:"decimal",value:l.thickness,"aria-label":`Grosime strat ${i+1} în µm`,disabled:!S.canWrite,id:"f-th-"+l.id,
       oninput:(e)=>{ l.thickness = e.target.value===""? "" : num(e.target.value); saveDraft(); }});
@@ -585,6 +629,8 @@ function renderSheet(){
   const add = (k,v,cls) => dl.append(h("dt",{class:cls},k), h("dd",{class:cls},v));
   const grp = (t) => dl.append(h("dt",{class:"grp",text:t}));
   if (r.missing) dl.append(h("dt",{class:"grp",style:"color:var(--warn)",text:`${r.missing} strat(uri) fără material — calculul e incomplet`}));
+  { const np = [...new Set((draft.layers||[]).map(l=>S.materials.get(l.materialId)).filter(m=>m && !(num(m.price)>0)).map(m=>m.name))];
+    if (np.length) dl.append(h("dt",{class:"grp",style:"color:var(--warn)",text:`Fără preț: ${np.join(", ")} — completați prețul în Materiale`})); }
   grp("Structură");
   add("Grosime totală", `${fmt(r.thick,1)} µm`);
   add("Gramaj", `${fmt(r.gsm,2)} g/m²`);
@@ -803,6 +849,8 @@ function renderBagSheet(s, r, c){
   const add = (k,v,cls) => dl.append(h("dt",{class:cls},k), h("dd",{class:cls},v));
   const grp = (t) => dl.append(h("dt",{class:"grp",text:t}));
   if (r.missing) dl.append(h("dt",{class:"grp",style:"color:var(--warn)",text:`${r.missing} strat(uri) fără material — calculul e incomplet`}));
+  { const np = [...new Set((draft.layers||[]).map(l=>S.materials.get(l.materialId)).filter(m=>m && !(num(m.price)>0)).map(m=>m.name))];
+    if (np.length) dl.append(h("dt",{class:"grp",style:"color:var(--warn)",text:`Fără preț: ${np.join(", ")} — completați prețul în Materiale`})); }
   if (b.accRows.some(a=>!a.x)) dl.append(h("dt",{class:"grp",style:"color:var(--warn)",text:"Un accesoriu nu e ales — calculul e incomplet"}));
   grp(draft.type==="coala" ? "Coală" : "Pungă");
   add("Structură", `${fmt(r.thick,1)} µm · ${fmt(r.gsm,2)} g/m²`);
@@ -873,6 +921,27 @@ function renderFxPanel(){
 }
 function refreshAfterFx(){ renderFxChip(); if (S.tab==="calc"){ renderSheet(); renderLayerFigures(); renderAccFigures(); renderList(); } }
 
+function renderCatalog(){
+  const have = new Set([...S.materials.values()].map(m=>normKey(m.name)));
+  const picked = new Set();
+  const groups = new Map(); CATALOG.forEach(([f,n,d])=>{ if (!groups.has(f)) groups.set(f,[]); groups.get(f).push([n,d]); });
+  const addBtn = h("button",{class:"btn primary",type:"button",disabled:true},"Adaugă selectate");
+  const upd = () => { addBtn.disabled = !picked.size; addBtn.textContent = picked.size ? `Adaugă ${picked.size} materiale` : "Adaugă selectate"; };
+  addBtn.addEventListener("click", async () => {
+    addBtn.disabled = true;
+    for (const name of picked){ const [f,,d] = CATALOG.find(c=>c[1]===name); const id = uid();
+      const m = {name, family:f, density:d, typicalDensity:true, price:0, currency:"EUR", priceUnit:"kg", note:""};
+      S.materials.set(id, m); try { await S.db.doc("materials/"+id).set(m); } catch(e){ writeError(e); break; } }
+    toast(`${picked.size} materiale adăugate. Completați prețurile.`); S.catalogOpen = false; renderMaterials();
+  });
+  return h("div",{class:"catalog"},
+    h("p",{style:"margin:0 0 10px"}, h("strong",null,"Catalog de folii și materiale. "), h("span",{class:"hint",text:"Bifați tipurile pe care le folosiți. Se adaugă cu densitatea tipică și fără preț; prețul îl completați sau îl importați din Saga. Cele deja existente nu apar."})),
+    h("div",{class:"catgrid"}, [...groups].map(([f,list]) => h("div",null, h("b",{text:f}),
+      list.filter(([n])=>!have.has(normKey(n))).map(([n,d]) => h("label",{class:"catitem"},
+        h("input",{type:"checkbox",onchange:(e)=>{ e.target.checked ? picked.add(n) : picked.delete(n); upd(); }}), ` ${n} `, h("span",{class:"hint mono",style:"margin:0",text:fmt(d,3)})))))),
+    h("div",{style:"margin-top:10px"}, addBtn));
+}
+
 // ---------- render: materials ----------
 function renderMaterials(){
   const root = $("view-mat"); root.replaceChildren();
@@ -883,24 +952,30 @@ function renderMaterials(){
   for (const p of S.products.values()) for (const l of (p.layers||[])) usage.set(l.materialId,(usage.get(l.materialId)||0)+1);
   const panel = h("section",{class:"panel"},
     h("div",{class:"hd"}, h("h2",{text:"Bibliotecă materiale"}),
+      h("button",{class:"btn",disabled:!S.canWrite||!S.db,onclick:()=>{ S.catalogOpen=!S.catalogOpen; renderMaterials(); }}, S.catalogOpen ? "Închide catalogul" : "Adaugă din catalog"),
       h("button",{class:"btn",disabled:!S.canWrite||!S.db||!!IMP,onclick:openImport},"Importă prețuri"),
       h("button",{class:"btn primary",disabled:!S.canWrite||!S.db,onclick:async()=>{
-        const id = uid(); const m = {name:"Material nou",density:0.92,price:0,priceUnit:"kg",note:""};
+        const id = uid(); const m = {name:"Material nou",family:S.matFam||"Altele",density:0.92,price:0,currency:"EUR",priceUnit:"kg",note:""};
         S.materials.set(id,m); renderMaterials(); scheduleSave("materials/"+id,()=>structuredClone(m),0);
         const el=$("m-name-"+id); if (el){ el.focus(); el.select(); } }},"+ Material")));
   const bd = h("div",{class:"bd"}); panel.append(bd);
   if (!S.loadedM){ bd.append(h("div",{class:"empty",text:"Se încarcă materialele…"})); root.append(panel, renderAccessoriesPanel()); return; }
   if (!S.materials.size){ bd.append(h("div",{class:"empty"},h("strong",null,"Niciun material încă. "),"Adăugați materialele pe care le folosiți (de ex. LDPE, BOPP, PET, aluminiu), cu densitatea și prețul de achiziție.")); root.append(panel, renderAccessoriesPanel()); return; }
   const tb = h("tbody");
-  for (const [id,m] of sortedMaterials()){
+  const famFilter = S.matFam || "";
+  for (const [id,m] of sortedMaterials().filter(([,m])=>!famFilter || famOf(m)===famFilter)){
     const upd = (k,v) => { if (!m.currency) m.currency = itemCur(m); m[k]=v; S.materials.set(id,m); scheduleSave("materials/"+id,()=>structuredClone(m)); };
     const n = usage.get(id)||0;
     tb.append(h("tr",null,
+      h("td",null, (()=>{ const fs=h("select",{id:"m-fam-"+id,disabled:!S.canWrite,"aria-label":"Familie",style:"min-width:110px",onchange:(e)=>{ upd("family",e.target.value); renderMaterials(); }},
+        FAMILIES.map(f=>h("option",{value:f},f))); fs.value=famOf(m); return fs; })()),
       h("td",{class:"nm"}, h("input",{id:"m-name-"+id,value:m.name,disabled:!S.canWrite,"aria-label":"Nume material",oninput:(e)=>{upd("name",e.target.value); if(m.example){ m.example=false; } }}),
+        !m.example && !(num(m.price)>0) ? h("span",{class:"chip",title:"Completați prețul sau importați-l din Saga."},"fără preț") : null,
+        m.typicalDensity ? h("span",{class:"chip",style:"background:var(--accent-soft);color:var(--accent)",title:"Densitate tipică din catalog. Verificați fișa tehnică a furnizorului."},"densitate tipică") : null,
         m.example ? h("span",{class:"chip",title:"Valoare de exemplu. Introduceți prețul vostru real."},"exemplu") : null,
         m.densityUnset ? h("span",{class:"chip",title:"Material adăugat din import. Completați densitatea reală."},"verificați densitatea") : null),
       h("td",null, h("input",{value:m.code||"",placeholder:"cod",disabled:!S.canWrite,"aria-label":"Cod material",id:"m-c-"+id,style:"min-width:70px",oninput:(e)=>upd("code",e.target.value)})),
-      h("td",null, h("input",{type:"number",step:"any",min:"0",inputmode:"decimal",value:m.density,disabled:!S.canWrite,"aria-label":"Densitate",id:"m-den-"+id,oninput:(e)=>{ m.densityUnset=false; upd("density",num(e.target.value)); }})),
+      h("td",null, h("input",{type:"number",step:"any",min:"0",inputmode:"decimal",value:m.density,disabled:!S.canWrite,"aria-label":"Densitate",id:"m-den-"+id,oninput:(e)=>{ m.densityUnset=false; m.typicalDensity=false; upd("density",num(e.target.value)); }})),
       h("td",null, h("input",{type:"number",step:"any",min:"0",inputmode:"decimal",value:m.price,disabled:!S.canWrite,"aria-label":"Preț",id:"m-pr-"+id,
         oninput:(e)=>{ upd("price",num(e.target.value)); m.example=false; }})),
       h("td",null, curSelect(itemCur(m), "m-cur-"+id, (v)=>{ upd("currency",v); renderMaterials(); })),
@@ -912,8 +987,13 @@ function renderMaterials(){
       h("td",{class:"acts"}, S.isAdmin ? armDelete(h("button",{class:"btn ghost danger","aria-label":"Șterge material"},"✕"),"Sigur?",()=>{
         S.materials.delete(id); delDoc("materials/"+id); renderMaterials(); }) : null)));
   }
+  const famCounts = new Map(); for (const m of S.materials.values()){ const f=famOf(m); famCounts.set(f,(famCounts.get(f)||0)+1); }
+  bd.append(h("div",{class:"row",style:"margin-bottom:10px"},
+    h("label",{class:"f",for:"m-filter",style:"flex:0 1 260px"},"Arată familia", (()=>{ const fs=h("select",{id:"m-filter",onchange:(e)=>{ S.matFam=e.target.value; renderMaterials(); }},
+      h("option",{value:""},`Toate (${S.materials.size})`), FAMILIES.filter(f=>famCounts.has(f)).map(f=>h("option",{value:f},`${f} (${famCounts.get(f)})`))); fs.value=famFilter; return fs; })())));
+  if (S.catalogOpen) bd.append(renderCatalog());
   bd.append(h("div",{class:"tbl-wrap"},h("table",{class:"mats"},
-    h("thead",null,h("tr",null,h("th",null,"Material"),h("th",null,"Cod"),h("th",null,"Densitate g/cm³"),h("th",null,"Preț"),h("th",null,"Monedă"),h("th",null,"Unitate"),h("th",null,"Preț actualizat"),h("th",null,"Notă"),h("th",null,"Folosit"),h("th",null,""))),tb)));
+    h("thead",null,h("tr",null,h("th",null,"Familie"),h("th",null,"Material"),h("th",null,"Cod"),h("th",null,"Densitate g/cm³"),h("th",null,"Preț"),h("th",null,"Monedă"),h("th",null,"Unitate"),h("th",null,"Preț actualizat"),h("th",null,"Notă"),h("th",null,"Folosit"),h("th",null,""))),tb)));
   bd.append(h("p",{class:"hint",text:"Schimbarea prețului unui material actualizează imediat toate produsele care îl folosesc. Prețul pe m² e util pentru materiale cumpărate la suprafață (hârtie, folie metalizată): acolo grosimea contează doar pentru gramaj."}));
   root.append(panel);
   root.append(renderAccessoriesPanel());
@@ -1144,7 +1224,7 @@ async function applyImport(btn){
       const price = Math.round(x.price*10000)/10000;
       if (x.target === "__new"){
         const id = uid(), l = x.last;
-        const m = {name:l.name||l.code, code:l.code||"", density:0.92, densityUnset:true, price, currency:"RON", priceUnit:x.unit, note:"", priceUpdatedAt:now, priceSource:src};
+        const m = {name:l.name||l.code, family:famOf({name:l.name}), code:l.code||"", density:0.92, densityUnset:true, price, currency:"RON", priceUnit:x.unit, note:"", priceUpdatedAt:now, priceSource:src};
         S.materials.set(id,m); await S.db.doc("materials/"+id).set(m);
         x.lines.forEach(l=>S.importMap[l.key]=id); add++;
       } else {
