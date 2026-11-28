@@ -829,8 +829,8 @@ function fxText(){
 }
 function fxSource(){
   if (num(S.fx.manualRate) > 0) return `curs manual${S.fx.manualDate ? " din "+new Date(S.fx.manualDate).toLocaleDateString("ro-RO") : ""}`;
-  if (S.fx.bnr && num(S.fx.bnr.EUR) > 0){ const d = new Date(S.fx.bnr.date+"T12:00:00").toLocaleDateString("ro-RO");
-    return num(S.fx.markupPct) ? `BNR ${d} + ${fmt(num(S.fx.markupPct),2)}%` : `BNR ${d}`; }
+  if (S.fx.bnr && num(S.fx.bnr.EUR) > 0){ const d = new Date(S.fx.bnr.date+"T12:00:00").toLocaleDateString("ro-RO"), src = S.fx.bnr.source || "BNR";
+    return num(S.fx.markupPct) ? `${src} ${d} + ${fmt(num(S.fx.markupPct),2)}%` : `${src} ${d}`; }
   return "";
 }
 function renderFxChip(){ const b = $("fx-chip"); if (!b) return; b.textContent = fxText(); b.title = (fxSource() || "Setați cursul") + ". Click pentru setări."; b.classList.toggle("danger", !(fxRate()>0)); }
@@ -842,7 +842,7 @@ function renderFxPanel(){
   const panel = h("section",{class:"panel",id:"fx-panel",style:"margin-bottom:14px"},
     h("div",{class:"hd"}, h("h2",{text:"Curs valutar EUR / lei"})),
     h("div",{class:"bd"},
-      h("p",{style:"margin:0 0 10px"}, bnr ? h("span",null,"Curs BNR: ",h("strong",{class:"mono",text:`1 EUR = ${fmt(num(bnr.EUR),4)} lei`}),` · ${new Date(bnr.date+"T12:00:00").toLocaleDateString("ro-RO")}`)
+      h("p",{style:"margin:0 0 10px"}, bnr ? h("span",null,`Curs ${bnr.source||"BNR"}: `,h("strong",{class:"mono",text:`1 EUR = ${fmt(num(bnr.EUR),4)} lei`}),` · ${new Date(bnr.date+"T12:00:00").toLocaleDateString("ro-RO")}`)
         : h("span",{class:"hint",text:"Cursul BNR nu e disponibil aici. Se actualizează automat în versiunea publicată pe GitHub; până atunci puteți scrie un curs manual."})),
       h("div",{class:"row"},
         h("label",{class:"f",for:"fx-markup"},"Adaos peste BNR (%)",
