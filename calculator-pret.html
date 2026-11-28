@@ -97,6 +97,7 @@ tfoot td{font-weight:600;border-bottom:0}
 .kv dt{color:var(--muted)}
 .kv dd{text-align:right;font-family:var(--font-num);font-variant-numeric:tabular-nums}
 .kv .tot{font-weight:700;color:var(--ink)}
+.kv .min{color:var(--warn)}
 .kv .grp{grid-column:1/-1;background:var(--sunk);font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600;padding:6px 14px}
 .chip{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--warn-soft);color:var(--warn);font-weight:600;margin-left:6px;vertical-align:middle}
 .mats td input,.mats td select{min-width:80px}
@@ -153,7 +154,7 @@ tfoot td{font-weight:600;border-bottom:0}
 (() => {
 "use strict";
 const LAYER_COLORS = ["--l1","--l2","--l3","--l4","--l5","--l6","--l7","--l8"];
-const S = { db:null, materials:new Map(), accessories:new Map(), products:new Map(), display:"EUR", legacy:"EUR", fx:{bnr:null,markupPct:0,manualRate:""}, sel:null, tab:"calc",
+const S = { db:null, materials:new Map(), accessories:new Map(), products:new Map(), display:"EUR", legacy:"EUR", fx:{bnr:null,markupPct:0,manualRate:""}, company:{overheadPct:0, wastePct:5}, sel:null, tab:"calc",
   loadedM:false, loadedP:false, canWrite:true, filter:"" };
 let draft = null; // local copy of selected product being edited
 
@@ -186,6 +187,9 @@ const prodCur = (p) => normCur(p && p.costCurrency) || S.legacy;
 function fxRate(){ const m = num(S.fx.manualRate); if (m > 0) return m; const b = S.fx.bnr && num(S.fx.bnr.EUR); return b > 0 ? b*(1+num(S.fx.markupPct)/100) : NaN; }
 function convTo(v, from, to){ if (from === to) return v; const r = fxRate(); if (!(r > 0)) return NaN; return from === "EUR" ? v*r : v/r; }
 const conv = (v, from) => convTo(v, from, S.display);
+// cheltuieli fabrică ca % din prețul de vânzare: preț minim = cost direct ÷ (1 − cheltuieli); preț = preț minim × (1 + adaos)
+const overheadRate = () => Math.min(Math.max(num(S.company.overheadPct), 0), 95) / 100;
+const priceFactor = (p) => (1 + num(p.markupPct)/100) / (1 - overheadRate());
 const $ = (id) => document.getElementById(id);
 let toastT; function toast(msg){ const t=$("toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove("on"),2200); }
 function notice(msg){ const n=$("notice"); n.textContent=msg||""; n.hidden=!msg; }
@@ -248,7 +252,8 @@ function calc(p){
   const prn = printCalc(p, kgM2, isPiece ? A : null);
   const printM2 = prn ? prn.m2 : 0;
   const costM2 = matWasteM2 + procM2 + printM2;
-  const priceM2 = costM2*(1+markup);
+  const F = priceFactor(p), o = overheadRate();
+  const priceM2 = costM2*F, beM2 = costM2/(1-o), overheadM2 = priceM2*o;
   const perKg = (v) => kgM2 > 0 ? v/kgM2 : NaN;
   const area = num(p.widthMm)/1000 * num(p.lengthM);
   let bag = null;
@@ -263,15 +268,16 @@ function calc(p){
     });
     const confBag = conv(num(p.bagProcPer1000), pc)/1000;
     const costBag = matBag + procBag + printBag + accBag + confBag;
-    const priceBag = costBag*(1+markup);
+    const priceBag = costBag*F, beBag = costBag/(1-o), overheadBag = priceBag*o;
     const pack = num(p.packQty);
     bag = {A,kgBag,matBag,procBag,printBag,accBag,accRows,confBag,costBag,priceBag,pack,
-      printPriceBag: printBag*(1+markup), plainPriceBag: (costBag-printBag)*(1+markup),
+      beBag, overheadBag, profitBag: priceBag-costBag-overheadBag,
+      printPriceBag: printBag*F, plainPriceBag: (costBag-printBag)*F,
       pcsKg: kgBag>0?1/kgBag:NaN, priceKgBag: kgBag>0?priceBag/kgBag:NaN, costKgBag: kgBag>0?costBag/kgBag:NaN};
   }
-  return { bag, prn, printM2, printKg: perKg(printM2), printPriceKg: perKg(printM2*(1+markup)), plainPriceKg: perKg((costM2-printM2)*(1+markup)),
+  return { bag, prn, printM2, printKg: perKg(printM2), printPriceKg: perKg(printM2*F), plainPriceKg: perKg((costM2-printM2)*F), o, beM2, overheadM2, beKg: perKg(beM2),
     rows, thick, gsm, kgM2, matM2, matWasteM2, procM2, costM2, priceM2, missing,
-    matKg:perKg(matM2), costKg:perKg(costM2), priceKg:perKg(priceM2), profitM2: priceM2-costM2,
+    matKg:perKg(matM2), costKg:perKg(costM2), priceKg:perKg(priceM2), profitM2: priceM2-costM2-overheadM2,
     area, rollKg: area*kgM2, rollCost: area*costM2, rollPrice: area*priceM2, m2PerKg: kgM2>0?1/kgM2:NaN };
 }
 
@@ -292,7 +298,7 @@ function printCalc(p, kgM2, areaPerUnit){
 
 // ---------- product helpers ----------
 function blankProduct(){
-  return { name:"Produs nou", type:"folie", layers:[{id:uid(),materialId:"",thickness:20}], wastePct:5, processingPerKg:0, processingPerM2:0,
+  return { name:"Produs nou", type:"folie", layers:[{id:uid(),materialId:"",thickness:20}], wastePct: num(S.company.wastePct), processingPerKg:0, processingPerM2:0,
     markupPct:20, widthMm:1000, lengthM:1000, notes:"", updatedAt:new Date().toISOString() };
 }
 function saveDraft(){
@@ -552,13 +558,15 @@ function renderSheet(){
   add(`+ pierderi ${fmt(num(draft.wastePct),1)}%`, fmt((r.matWasteM2-r.matM2)/r.kgM2,2));
   add("+ prelucrare și alte costuri", fmt(r.procM2/r.kgM2,2));
   if (r.prn) add("+ imprimare", fmt(r.printKg,2));
-  add("Cost total", fmt(r.costKg,2), "tot");
-  add(`+ adaos ${fmt(num(draft.markupPct),1)}%`, fmt(r.profitM2/r.kgM2,2));
+  add("Cost direct", fmt(r.costKg,2), "tot");
+  if (r.o > 0) add(`Preț minim (acoperă cheltuielile fabricii ${fmt(r.o*100,0)}%)`, fmt(r.beKg,2), "tot min");
+  add(`+ adaos ${fmt(num(draft.markupPct),1)}%`, fmt(r.priceKg-r.beKg,2));
   if (r.prn){ add("Preț folie neimprimată", fmt(r.plainPriceKg,2)); add("+ preț imprimare", fmt(r.printPriceKg,2)); }
   add("Preț vânzare", fmt(r.priceKg,2), "tot");
   printGroup(add, grp, r, c, `(${c}/kg)`, (vM2)=> r.kgM2>0 ? vM2/r.kgM2 : NaN);
   grp(`Pe m² (${c})`);
-  add("Cost total", fmt(r.costM2,4));
+  add("Cost direct", fmt(r.costM2,4));
+  if (r.o > 0) add("Preț minim", fmt(r.beM2,4));
   add("Preț vânzare", fmt(r.priceM2,4), "tot");
   if (r.area > 0){
     grp(`Rolă ${fmt(num(draft.widthMm),0)} mm × ${fmt(num(draft.lengthM),0)} m`);
@@ -568,9 +576,33 @@ function renderSheet(){
     add("Preț vânzare", `${fmt(r.rollPrice,2)} ${c}`, "tot");
   }
   s.append(dl);
-  const pct = r.priceM2>0 ? r.profitM2/r.priceM2*100 : NaN;
-  s.append(h("p",{class:"hint",style:"padding:0 14px 14px",text:`Marja pe prețul de vânzare: ${fmt(pct,1)}%. Gramaj = grosime (µm) × densitate (g/cm³).`}));
+  s.append(splitNote(r.priceKg, r.costKg, r.priceKg*r.o, c, "/kg"));
+  s.append(h("p",{class:"hint",style:"padding:0 14px 14px;margin-top:-8px",text:"Gramaj = grosime (µm) × densitate (g/cm³)."}));
   s.append(h("p",{class:"hint",style:"padding:0 14px 14px;margin-top:-8px",text: fxRate()>0 ? `Curs: ${fxText()} (${fxSource()}).` : "Lipsește cursul EUR/lei: prețurile în altă monedă decât cea afișată nu se pot converti. Setați cursul în tabul Materiale."}));
+}
+
+// împărțirea prețului de vânzare: cost direct + cheltuieli fabrică + profit
+function splitNote(price, cost, overhead, c, suffix){
+  const profit = price - cost - overhead, pct = price > 0 ? profit/price*100 : NaN;
+  const txt = overheadRate() > 0
+    ? `Din prețul de vânzare: cost direct ${fmt(cost,2)} + cheltuieli fabrică ${fmt(overhead,2)} + profit ${fmt(profit,2)} ${c}${suffix} (profit ${fmt(pct,1)}% din preț).`
+    : `Marja pe prețul de vânzare: ${fmt(pct,1)}%. Cheltuielile fabricii nu sunt setate (tabul Materiale → Setări firmă).`;
+  return h("p",{class:"hint",style:"padding:0 14px 14px",text:txt});
+}
+function renderCompanyPanel(){
+  const C = S.company;
+  const save = () => { scheduleSave("settings/company", () => ({overheadPct: num(C.overheadPct), wastePct: num(C.wastePct)})); refreshAfterFx(); };
+  return h("section",{class:"panel",id:"company-panel",style:"margin-bottom:14px"},
+    h("div",{class:"hd"}, h("h2",{text:"Setări firmă"})),
+    h("div",{class:"bd"},
+      h("div",{class:"row"},
+        h("label",{class:"f",for:"co-over"},"Cheltuieli fabrică (% din prețul de vânzare)",
+          h("input",{id:"co-over",type:"number",step:"any",min:"0",max:"95",inputmode:"decimal",value:C.overheadPct||"",placeholder:"0",disabled:!S.canWrite,
+            oninput:(e)=>{ C.overheadPct = num(e.target.value); save(); }})),
+        h("label",{class:"f",for:"co-waste"},"Pierderi implicite pentru produse noi (% din material)",
+          h("input",{id:"co-waste",type:"number",step:"any",min:"0",inputmode:"decimal",value:C.wastePct ?? "",placeholder:"5",disabled:!S.canWrite,
+            oninput:(e)=>{ C.wastePct = num(e.target.value); save(); }}))),
+      h("p",{class:"hint",text:"Preț minim = cost direct ÷ (1 − cheltuieli fabrică). Sub prețul minim, vânzarea nu acoperă cheltuielile fabricii. Preț de vânzare = preț minim × (1 + adaos). Pierderile implicite se pun la produsele noi; la fiecare produs le puteți schimba separat."})));
 }
 
 // prețul și în cealaltă monedă, sub prețul mare
@@ -586,7 +618,7 @@ function printGroup(add, grp, r, c, perUnitLabel, unitMul){
   add("Cost variabil", `${fmt(P.varM2,4)} ${c}/m²`);
   if (!P.sep && P.cliche) add("Clișee (incluse în preț)", `${fmt(P.cliche,2)} ${c}`);
   if (P.setup) add("Pregătire mașină (inclusă)", `${fmt(P.setup,2)} ${c}`);
-  add(`Preț imprimare ${perUnitLabel}`, fmt(unitMul(r.printM2*(1+num(draft.markupPct)/100)), 2), "tot");
+  add(`Preț imprimare ${perUnitLabel}`, fmt(unitMul(r.printM2*priceFactor(draft)), 2), "tot");
   if (P.sep && P.cliche) add("Clișee, facturate separat", `${fmt(P.cliche,2)} ${c}`, "tot");
 }
 
@@ -610,19 +642,21 @@ function renderBagSheet(s, r, c){
   if (r.prn) add("Imprimare", fmt(b.printBag*1000,2));
   add("Accesorii și operații", fmt(b.accBag*1000,2));
   add(draft.type==="coala" ? "Tăiere" : "Confecționare", fmt(b.confBag*1000,2));
-  add("Cost total", fmt(b.costBag*1000,2), "tot");
-  add(`+ adaos ${fmt(num(draft.markupPct),1)}%`, fmt((b.priceBag-b.costBag)*1000,2));
+  add("Cost direct", fmt(b.costBag*1000,2), "tot");
+  if (r.o > 0) add(`Preț minim (acoperă cheltuielile fabricii ${fmt(r.o*100,0)}%)`, fmt(b.beBag*1000,2), "tot min");
+  add(`+ adaos ${fmt(num(draft.markupPct),1)}%`, fmt((b.priceBag-b.beBag)*1000,2));
   if (r.prn){ add("Preț neimprimat", fmt(b.plainPriceBag*1000,2)); add("+ preț imprimare", fmt(b.printPriceBag*1000,2)); }
   add("Preț vânzare", fmt(b.priceBag*1000,2), "tot");
   printGroup(add, grp, r, c, `(${c}/1000 buc)`, (vM2)=> vM2*b.A*1000);
   grp(`Pe bucată / kg (${c})`);
-  add("Cost / buc", fmt(b.costBag,4));
+  add("Cost direct / buc", fmt(b.costBag,4));
+  if (r.o > 0) add("Preț minim / buc", fmt(b.beBag,4));
   add("Preț / buc", fmt(b.priceBag,4), "tot");
   add("Preț / kg", fmt(b.priceKgBag,2));
   if (b.pack > 0){ grp(`Rolă / pachet de ${fmt(b.pack,0)} buc (${c})`); add("Greutate", `${fmt(b.kgBag*b.pack,3)} kg`); add("Preț / rolă sau pachet", fmt(b.priceBag*b.pack,2), "tot"); }
   s.append(dl);
-  const pct = b.priceBag>0 ? (b.priceBag-b.costBag)/b.priceBag*100 : NaN;
-  s.append(h("p",{class:"hint",style:"padding:0 14px 14px",text:`Marja pe prețul de vânzare: ${fmt(pct,1)}%. Greutatea nu include accesoriile (bandă, ziplock).`}));
+  s.append(splitNote(b.priceBag*1000, b.costBag*1000, b.overheadBag*1000, c, " la 1000 buc"));
+  s.append(h("p",{class:"hint",style:"padding:0 14px 14px;margin-top:-8px",text:"Greutatea nu include accesoriile (bandă, ziplock)."}));
   s.append(h("p",{class:"hint",style:"padding:0 14px 14px;margin-top:-8px",text: fxRate()>0 ? `Curs: ${fxText()} (${fxSource()}).` : "Lipsește cursul EUR/lei: prețurile în altă monedă decât cea afișată nu se pot converti. Setați cursul în tabul Materiale."}));
 }
 
@@ -669,6 +703,7 @@ function refreshAfterFx(){ renderFxChip(); if (S.tab==="calc"){ renderSheet(); r
 function renderMaterials(){
   const root = $("view-mat"); root.replaceChildren();
   if (IMP){ root.append(renderImport()); const pv=root.querySelector(".imp .preview"); if (pv && IMP.scroll) pv.scrollTop = IMP.scroll; }
+  root.append(renderCompanyPanel());
   root.append(renderFxPanel());
   const usage = new Map();
   for (const p of S.products.values()) for (const l of (p.layers||[])) usage.set(l.materialId,(usage.get(l.materialId)||0)+1);
@@ -1121,6 +1156,11 @@ renderAll();
   db.doc("settings/importMap").onSnapshot((d)=>{ if (d.exists && d.data().map) S.importMap = {...d.data().map}; }, ()=>{});
   db.doc("settings/general").onSnapshot((d)=>{
     if (d.exists && d.data().currency){ S.legacy = normCur(d.data().currency) || "EUR"; if(!activeInside("view-calc")&&!activeInside("view-mat")) renderAll(); }
+  }, ()=>{});
+  db.doc("settings/company").onSnapshot((d)=>{
+    if (!d.exists || isPending("settings/company")) return;
+    const x = d.data(); S.company.overheadPct = num(x.overheadPct); S.company.wastePct = x.wastePct==null ? 5 : num(x.wastePct);
+    refreshAfterFx(); if (S.tab==="mat" && !activeInside("view-mat")) renderMaterials();
   }, ()=>{});
   db.doc("settings/fx").onSnapshot((d)=>{
     if (!d.exists || isPending("settings/fx")) return;

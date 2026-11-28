@@ -102,7 +102,7 @@ footer{margin-top:56px;font-size:13px;color:var(--muted)}
       <li><a href="#imprimare">Imprimare</a></li>
       <li><a href="#materiale">Materiale și accesorii</a></li>
       <li><a href="#import">Import din Saga</a></li>
-      <li><a href="#curs">Curs valutar</a></li>
+      <li><a href="#curs">Setări firmă și curs</a></li>
       <li><a href="#formule">Cum calculează</a></li>
       <li><a href="#reguli">Reguli în echipă</a></li>
       <li><a href="#intrebari">Întrebări</a></li>
@@ -237,7 +237,13 @@ footer{margin-top:56px;font-size:13px;color:var(--muted)}
     </section>
 
     <section id="curs">
-      <h2><small>9</small>Curs valutar</h2>
+      <h2><small>9</small>Setări firmă și curs valutar</h2>
+      <p>În tabul <b>Materiale</b>, secțiunea <b>Setări firmă</b>:</p>
+      <ul>
+        <li><b>Cheltuieli fabrică (% din prețul de vânzare)</b>, de ex. 53%. Din ele se calculează <b>prețul minim</b> pentru fiecare produs.</li>
+        <li><b>Pierderi implicite</b>, de ex. 5%: valoarea cu care pornește fiecare produs nou. La fiecare produs o puteți schimba separat.</li>
+      </ul>
+      <p>Le puteți modifica oricând, iar toate prețurile se recalculează imediat.</p>
       <p>Cursul oficial EUR/lei se actualizează automat în fiecare zi lucrătoare: de la BNR, sau de la Banca Centrală Europeană (BCE) dacă BNR nu răspunde.</p>
       <ul>
         <li><b>Adaos peste cursul oficial (%)</b> aduce cursul la cel de vânzare al băncii. Pentru UniCredit: vânzare 5,41 ÷ BNR 5,3428 → <b>1,26%</b>. Verificați procentul o dată pe lună.</li>
@@ -253,13 +259,14 @@ cost material (/m²)   = Σ gramaj/1000 × preț/kg   (sau preț/m²)
 cost cu pierderi      = cost material × (1 + pierderi %)
 prelucrare (/m²)      = cost prelucrare/kg × kg/m² + alte costuri/m²
 imprimare (/m²)       = culori × cost/culoare × acoperire + costuri fixe ÷ m² comandă
-cost total            = materiale cu pierderi + prelucrare + imprimare
-preț de vânzare       = cost total × (1 + adaos %)
+cost direct           = materiale cu pierderi + prelucrare + imprimare
+preț minim            = cost direct ÷ (1 − cheltuieli fabrică %)
+preț de vânzare       = preț minim × (1 + adaos %)
 
 film pungă (m²)       = [2 × (lățime + pliu lateral) × (înălțime + header)
                          + lățime × (clapă + pliu fund)] ÷ 1.000.000
-preț pungă            = (film × cost/m² + accesorii + confecționare) × (1 + adaos %)</div>
-      <p>Marja afișată sub preț e calculată din prețul de vânzare: adaos 20% înseamnă marjă 16,7%.</p>
+cost direct pungă     = film × cost/m² + accesorii + confecționare</div>
+      <p><b>Preț minim</b> = prețul sub care vânzarea nu mai acoperă cheltuielile fabricii. Cheltuielile fabricii (de ex. 53%) se calculează din prețul de vânzare. Exemplu: cost direct 10 lei → preț minim 10 ÷ 0,47 = 21,28 lei → cu adaos 20%, preț 25,53 lei. Sub preț vedeți împărțirea: cost direct + cheltuieli fabrică + profit.</p>
     </section>
 
     <section id="reguli">
