@@ -307,6 +307,7 @@ tfoot td{font-weight:600;border-bottom:0}
 .sheet .big{display:flex;flex-direction:column;gap:2px;padding:14px;background:var(--accent);color:var(--accent-ink);border-radius:var(--r) var(--r) 0 0}
 .sheet .big span{font-size:12px;text-transform:uppercase;letter-spacing:.06em;opacity:.85}
 .sheet .big b{font:500 30px var(--font-num);letter-spacing:-.02em}
+.sheet .big .alt{font:500 18px var(--font-num);letter-spacing:-.01em;opacity:.95}
 .sheet .big em{font-style:normal;font:400 13px var(--font-num);opacity:.9}
 .kv{display:grid;grid-template-columns:1fr auto;gap:0;margin:0}
 .kv dt,.kv dd{padding:7px 14px;border-bottom:1px solid var(--line);margin:0}
@@ -743,7 +744,8 @@ function renderMbar(){
   if (!show) return;
   const r = calc(draft), c = cur();
   $("mbar-name").textContent = draft.name || "Produs";
-  $("mbar-price").textContent = r.bag ? `${fmt(r.bag.priceBag*1000,2)} ${c}/1000 buc` : `${fmt(r.priceKg,2)} ${c}/kg`;
+  const other = S.display === "EUR" ? "RON" : "EUR", v = r.bag ? r.bag.priceBag*1000 : r.priceKg, x = convTo(v, S.display, other);
+  $("mbar-price").textContent = `${fmt(v,2)} ${c}` + (Number.isFinite(x) ? ` · ${fmt(x,2)} ${CUR_LABEL[other]}` : "") + (r.bag ? " /1000 buc" : " /kg");
 }
 function renderSheet(){
   renderMbar();
@@ -752,7 +754,7 @@ function renderSheet(){
   const r = calc(draft), c = cur();
   if (r.bag){ renderBagSheet(s, r, c); return; }
   s.append(h("div",{class:"big"}, h("span",{text:"Preț de vânzare"}),
-    h("b",{text:`${fmt(r.priceKg,2)} ${c}/kg`}), h("em",{text:`${fmt(r.priceM2,4)} ${c}/m² · ${fmt(r.priceM2*1000,2)} ${c}/1000 m²`})));
+    h("b",{text:`${fmt(r.priceKg,2)} ${c}/kg`}), altPrice(r.priceKg, "/kg"), h("em",{text:`${fmt(r.priceM2,4)} ${c}/m² · ${fmt(r.priceM2*1000,2)} ${c}/1000 m²`})));
   const dl = h("dl",{class:"kv"});
   const add = (k,v,cls) => dl.append(h("dt",{class:cls},k), h("dd",{class:cls},v));
   const grp = (t) => dl.append(h("dt",{class:"grp",text:t}));
@@ -788,6 +790,12 @@ function renderSheet(){
   s.append(h("p",{class:"hint",style:"padding:0 14px 14px;margin-top:-8px",text: fxRate()>0 ? `Curs: ${fxText()} (${fxSource()}).` : "Lipsește cursul EUR/lei: prețurile în altă monedă decât cea afișată nu se pot converti. Setați cursul în tabul Materiale."}));
 }
 
+// prețul și în cealaltă monedă, sub prețul mare
+function altPrice(v, suffix){
+  const other = S.display === "EUR" ? "RON" : "EUR";
+  const x = convTo(v, S.display, other);
+  return h("strong",{class:"alt",text: Number.isFinite(x) ? `= ${fmt(x,2)} ${CUR_LABEL[other]}${suffix}` : ""});
+}
 function printGroup(add, grp, r, c, perUnitLabel, unitMul){
   const P = r.prn; if (!P) return;
   grp(`Imprimare · ${fmt(P.n,0)} culori`);
@@ -802,7 +810,7 @@ function printGroup(add, grp, r, c, perUnitLabel, unitMul){
 function renderBagSheet(s, r, c){
   const b = r.bag;
   s.append(h("div",{class:"big"}, h("span",{text:"Preț de vânzare"}),
-    h("b",{text:`${fmt(b.priceBag*1000,2)} ${c}`}), h("em",{text:`la 1000 buc · ${fmt(b.priceBag,4)} ${c}/buc · ${fmt(b.priceKgBag,2)} ${c}/kg`})));
+    h("b",{text:`${fmt(b.priceBag*1000,2)} ${c}`}), altPrice(b.priceBag*1000, " la 1000 buc"), h("em",{text:`la 1000 buc · ${fmt(b.priceBag,4)} ${c}/buc · ${fmt(b.priceKgBag,2)} ${c}/kg`})));
   const dl = h("dl",{class:"kv"});
   const add = (k,v,cls) => dl.append(h("dt",{class:cls},k), h("dd",{class:cls},v));
   const grp = (t) => dl.append(h("dt",{class:"grp",text:t}));
