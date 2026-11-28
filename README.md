@@ -19,7 +19,7 @@ După orice modificare în `calculator-pret.html` sau `shell/`, rulați `python3
 ## Instalare (o singură dată)
 
 ### 1. Supabase
-1. **SQL Editor → New query**: lipiți tot conținutul din `supabase/schema.sql` → **Run**.
+1. **SQL Editor → New query**: lipiți tot conținutul din `supabase/instalare.sql` (tabele, reguli de acces și datele de pornire) → **Run**.
 2. **Authentication → Sign In / Providers → Email**: dezactivați **Allow new users to sign up**, ca să intre doar cine e invitat.
 3. **Authentication → URL Configuration**:
    - **Site URL**: adresa aplicației, de ex. `https://vlmpoliplast.github.io/calculator-pret/`
