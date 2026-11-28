@@ -164,6 +164,13 @@ let draft = null; // local copy of selected product being edited
 
 // ---------- helpers ----------
 function h(tag, props, ...kids){
+  // Câmpurile numerice devin câmpuri text cu tastatură numerică: Safari (iPhone) refuză virgula zecimală
+  // într-un input type=number, iar tastatura românească scrie virgulă. num() acceptă și virgulă, și punct.
+  if (tag === "input" && props && props.type === "number"){
+    props = {...props, type:"text", inputmode: props.inputmode || "decimal", autocomplete:"off", spellcheck:"false"};
+    delete props.step; delete props.min; delete props.max;
+    if (props.value != null && props.value !== "") props.value = String(props.value).replace(".", ",");
+  }
   const el = document.createElement(tag);
   if (props) for (const [k,v] of Object.entries(props)){
     if (v == null || v === false) continue;
@@ -292,7 +299,8 @@ function printCalc(p, kgM2, areaPerUnit){
   const pr = p.print; if (!pr || !pr.on) return null;
   const pc = prodCur(p), n = num(pr.colors);
   const cov = (pr.coverage === "" || pr.coverage == null) ? 1 : num(pr.coverage)/100;
-  const varM2 = conv(num(pr.costM2), pc) * n * cov;
+  // costul variabil: fie pe kg de produs (total, toate culorile), fie pe m² pe culoare (× culori × acoperire)
+  const varM2 = pr.costUnit === "kg" ? conv(num(pr.costM2), pc) * kgM2 : conv(num(pr.costM2), pc) * n * cov;
   const cliche = conv(num(pr.clichePerColor), pc) * n, setup = conv(num(pr.setup), pc);
   const q = num(pr.orderQty);
   const orderArea = areaPerUnit != null ? q*areaPerUnit : (kgM2 > 0 ? q/kgM2 : 0);
@@ -510,7 +518,7 @@ function renderEditor(){
   }
   // printing
   {
-    draft.print = draft.print || {on:false, colors:4, costM2:0, coverage:100, clichePerColor:0, setup:0, orderQty:0, clicheSeparate:true};
+    draft.print = draft.print || {on:false, costUnit:"kg", colors:4, costM2:0, coverage:100, clichePerColor:0, setup:0, orderQty:0, clicheSeparate:true};
     const P = draft.print, pcl = CUR_LABEL[prodCur(draft)];
     const pf = (label, key, unit) => h("label",{class:"f",for:"p-"+key}, unit ? `${label} (${unit})` : label,
       h("input",{type:"number",step:"any",min:"0",inputmode:"decimal",id:"p-"+key,value:P[key] ?? "",disabled:!S.canWrite,
@@ -520,12 +528,17 @@ function renderEditor(){
     const sect = h("div",{class:"sect"}, h("h3",{text:"Imprimare"}), chk("p-on","Produs imprimat","on",()=>renderEditor()));
     if (P.on) sect.append(
       h("div",{class:"row",style:"margin-top:10px"},
-        pf("Număr culori","colors"), pf("Cost imprimare pe culoare", "costM2", `${pcl}/m²`), pf("Acoperire","coverage","%")),
+        pf("Număr culori","colors"),
+        h("label",{class:"f",for:"p-unit"},"Costul de imprimare e",
+          (()=>{ const su=h("select",{id:"p-unit",disabled:!S.canWrite,onchange:(e)=>{ P.costUnit=e.target.value; saveDraft(); renderEditor(); }},
+            h("option",{value:"kg"},`pe kg de produs (${pcl}/kg)`), h("option",{value:"m2c"},`pe m² pe culoare (${pcl}/m²)`)); su.value = P.costUnit || "m2c"; return su; })()),
+        P.costUnit === "kg" ? pf("Cost imprimare","costM2",`${pcl}/kg`) : pf("Cost imprimare pe culoare","costM2",`${pcl}/m²`),
+        P.costUnit === "kg" ? null : pf("Acoperire","coverage","%")),
       h("div",{class:"row",style:"margin-top:10px"},
         pf("Clișeu pe culoare","clichePerColor",pcl), pf("Pregătire mașină pe comandă","setup",pcl),
         pf("Cantitate comandă","orderQty", isBag ? "buc" : "kg")),
       h("div",{class:"row",style:"margin-top:10px"}, chk("p-sep","Clișeele se facturează separat","clicheSeparate")),
-      h("p",{class:"hint",text:"Costul pe m² (cerneală, solvent, timp de mașină) se înmulțește cu numărul de culori și cu acoperirea. Pregătirea și clișeele (dacă nu se facturează separat) se împart la cantitatea comenzii, deci la comenzi mici prețul pe bucată crește."}));
+      h("p",{class:"hint",text:"Costul de imprimare (cerneală, solvent, timp de mașină) se dă fie pe kg de produs, fie pe m² pe culoare; în al doilea caz se înmulțește cu numărul de culori și cu acoperirea. Pregătirea și clișeele (dacă nu se facturează separat) se împart la cantitatea comenzii, deci la comenzi mici prețul pe bucată crește."}));
     bd.append(sect);
   }
   bd.append(h("div",{class:"sect"}, h("label",{class:"f",for:"f-notes"},"Observații",
