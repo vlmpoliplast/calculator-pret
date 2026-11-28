@@ -1,0 +1,27 @@
+name: Curs BNR
+# Actualizează docs/curs.json cu cursul BNR în fiecare zi lucrătoare.
+# BNR publică cursul în jurul orei 13:00 (ora României).
+on:
+  schedule:
+    - cron: "23 12 * * 1-5"
+    - cron: "23 15 * * 1-5"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/curs-bnr.yml", ".github/scripts/curs_bnr.py"]
+permissions:
+  contents: write
+jobs:
+  curs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 .github/scripts/curs_bnr.py
+      - name: Salvează cursul
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/curs.json
+          if git diff --cached --quiet; then echo "Curs neschimbat"; exit 0; fi
+          git commit -m "Curs BNR $(python3 -c 'import json;print(json.load(open("docs/curs.json"))["date"])')"
+          git push
