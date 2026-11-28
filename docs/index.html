@@ -45,6 +45,7 @@ img{max-width:100%}
     <div class="err" id="auth-err" role="alert"></div>
     <button class="btn primary" type="submit">Intră</button>
     <button class="link" type="button" id="auth-forgot">Am uitat parola</button>
+    <a class="link" href="ghid.html" target="_blank" rel="noopener">Ghid de utilizare</a>
   </form>
   <form id="auth-setpass" hidden>
     <h1>Setați parola</h1>
@@ -164,7 +165,8 @@ async function start(session){
   const em = document.createElement("span"); em.textContent = session.user.email + (canWrite ? "" : " · doar vizualizare");
   const out = document.createElement("button"); out.className = "btn ghost"; out.type = "button"; out.textContent = "Ieșire";
   out.addEventListener("click", async () => { await sb.auth.signOut(); location.replace(location.pathname); });
-  box.append(em, out);
+  const guide = document.createElement("a"); guide.href = "ghid.html"; guide.textContent = "Ghid"; guide.className = "btn ghost"; guide.target = "_blank"; guide.rel = "noopener";
+  box.append(em, guide, out);
   const bar = document.querySelector("header.bar"); if (bar) bar.append(box);
 }
 

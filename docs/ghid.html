@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ghid Calculator preț</title>
+<link rel="icon" href="icons/icon-192.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+/* Layout: cuprins fix în stânga (desktop), conținut pe o coloană de ~70ch, capturi pe toată lățimea coloanei */
+:root{
+  --bg:#eef2f3; --surface:#ffffff; --sunk:#f6f8f9; --ink:#14212b; --muted:#566874; --line:#d3dce1;
+  --accent:#0d6573; --accent-soft:#dcecef; --accent-ink:#ffffff; --warn:#a85a00; --warn-soft:#fbefdc;
+  --l1:#2f7f8f; --l2:#c9893a; --l3:#6b7fb8;
+  --font-ui:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-num:"IBM Plex Mono",ui-monospace,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){:root{
+  --bg:#0f1619; --surface:#172126; --sunk:#121b1f; --ink:#e3ecef; --muted:#93a6b0; --line:#2a3a41;
+  --accent:#4fb6c4; --accent-soft:#183a40; --accent-ink:#06181c; --warn:#f0b05a; --warn-soft:#3a2c17;
+  --l1:#4fb6c4; --l2:#e0a65a; --l3:#8ea0db; color-scheme:dark}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:16px}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--font-ui);
+  padding:env(safe-area-inset-top,0px) max(16px,env(safe-area-inset-right,0px)) env(safe-area-inset-bottom,0px) max(16px,env(safe-area-inset-left,0px))}
+a{color:var(--accent)}
+.layout{max-width:1180px;margin:0 auto;display:grid;grid-template-columns:230px minmax(0,1fr);gap:40px;padding-block:32px 64px}
+@media (max-width:860px){.layout{grid-template-columns:1fr;gap:16px;padding-block:20px 48px}}
+nav.toc{position:sticky;top:24px;align-self:start;font-size:14px}
+nav.toc .mark{display:flex;height:8px;border-radius:2px;overflow:hidden;width:72px;margin-bottom:14px}
+nav.toc .mark i{display:block}
+nav.toc strong{display:block;font-size:15px;margin-bottom:10px}
+nav.toc ol{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px;counter-reset:s}
+nav.toc li a{display:block;padding:5px 10px;border-radius:6px;text-decoration:none;color:var(--muted)}
+nav.toc li a:hover{background:var(--surface);color:var(--ink)}
+nav.toc .open{margin-top:16px;display:inline-block;background:var(--accent);color:var(--accent-ink);padding:8px 14px;border-radius:6px;text-decoration:none;font-weight:600}
+@media (max-width:860px){nav.toc{position:static;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px}
+  nav.toc ol{flex-direction:row;flex-wrap:wrap}nav.toc li a{padding:3px 8px;background:var(--sunk)}}
+main{min-width:0;max-width:760px}
+header.hero h1{font-size:34px;line-height:1.15;margin:0 0 10px;letter-spacing:-.01em;text-wrap:balance}
+header.hero p{margin:0;color:var(--muted);font-size:18px;max-width:60ch}
+.types{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:22px 0 8px}
+@media (max-width:600px){.types{grid-template-columns:1fr}}
+.types div{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.types b{display:block}
+.types span{font-size:14px;color:var(--muted)}
+section{margin-top:52px}
+h2{font-size:24px;margin:0 0 6px;text-wrap:balance}
+h2 small{display:block;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--accent);margin-bottom:4px}
+h3{font-size:17px;margin:26px 0 6px}
+p{margin:10px 0;max-width:68ch}
+ol.steps{padding-left:0;list-style:none;counter-reset:st;display:flex;flex-direction:column;gap:8px;margin:14px 0}
+ol.steps>li{counter-increment:st;position:relative;padding-left:40px}
+ol.steps>li::before{content:counter(st);position:absolute;left:0;top:1px;width:26px;height:26px;border-radius:50%;background:var(--accent);color:var(--accent-ink);
+  font:600 13px/26px var(--font-num);text-align:center}
+ul{padding-left:20px}
+li{margin:3px 0}
+figure{margin:18px 0;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+figure img{display:block;width:100%;height:auto}
+figure.phone{max-width:300px}
+figcaption{font-size:13px;color:var(--muted);padding:8px 12px;border-top:1px solid var(--line)}
+.note{background:var(--warn-soft);color:var(--ink);border-left:3px solid var(--warn);border-radius:6px;padding:10px 14px;font-size:15px;margin:14px 0}
+.tip{background:var(--accent-soft);border-radius:6px;padding:10px 14px;font-size:15px;margin:14px 0}
+code,.mono{font-family:var(--font-num);font-size:.92em}
+code{background:var(--sunk);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+.tbl{overflow-x:auto;margin:14px 0;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);background:var(--sunk)}
+tr:last-child td{border-bottom:0}
+td code{white-space:nowrap}
+.formula{font-family:var(--font-num);font-size:14px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow-x:auto;white-space:pre;line-height:1.7}
+dl.faq dt{font-weight:600;margin-top:16px}
+dl.faq dd{margin:4px 0 0;color:var(--ink);max-width:68ch}
+footer{margin-top:56px;font-size:13px;color:var(--muted)}
+@media print{
+  body{background:#fff;color:#000;font-size:12pt}
+  nav.toc{display:none}
+  .layout{display:block;padding:0}
+  main{max-width:none}
+  section{break-inside:auto;margin-top:28px}
+  figure{break-inside:avoid;border-color:#ccc}
+  h2,h3{break-after:avoid}
+  a{color:#000;text-decoration:none}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav class="toc" aria-label="Cuprins">
+    <div class="mark" aria-hidden="true"><i style="background:var(--l1);flex:3"></i><i style="background:var(--l2);flex:1"></i><i style="background:var(--l3);flex:5"></i></div>
+    <strong>Ghid de utilizare</strong>
+    <ol>
+      <li><a href="#acces">Primul acces</a></li>
+      <li><a href="#ecran">Ecranul principal</a></li>
+      <li><a href="#folie">Calcul folie</a></li>
+      <li><a href="#punga">Calcul pungă și sac</a></li>
+      <li><a href="#coli">Coli</a></li>
+      <li><a href="#imprimare">Imprimare</a></li>
+      <li><a href="#materiale">Materiale și accesorii</a></li>
+      <li><a href="#import">Import din Saga</a></li>
+      <li><a href="#curs">Curs valutar</a></li>
+      <li><a href="#formule">Cum calculează</a></li>
+      <li><a href="#reguli">Reguli în echipă</a></li>
+      <li><a href="#intrebari">Întrebări</a></li>
+    </ol>
+    <a class="open" href="./">Deschide calculatorul</a>
+  </nav>
+
+  <main>
+    <header class="hero">
+      <h1>Calculator preț: ghid de utilizare</h1>
+      <p>Calculatorul dă costul și prețul de vânzare pentru orice structură de folie, pungă, sac sau coală, din materialele, grosimile și prețurile voastre. Prețurile vin din stocul Saga și se actualizează pentru toată echipa.</p>
+      <div class="types">
+        <div><b>Folie / rolă</b><span>preț pe kg, pe m² și pe rolă</span></div>
+        <div><b>Pungă / sac</b><span>preț pe 1000 buc, pe bucată și pe kg</span></div>
+        <div><b>Coală / bucată</b><span>preț pe 1000 buc și pe pachet</span></div>
+      </div>
+    </header>
+
+    <section id="acces">
+      <h2><small>1</small>Primul acces</h2>
+      <ol class="steps">
+        <li>Primiți pe email o invitație de la Supabase (verificați și Spam). Apăsați <b>Accept the invite</b>.</li>
+        <li>Se deschide calculatorul și vă cere să alegeți o parolă de minim 8 caractere. Salvați-o când browserul vă întreabă.</li>
+        <li>Data viitoare intrați la <a href="./">vlmpoliplast.github.io/calculator-pret</a> cu emailul și parola. Login-ul rămâne ținut minte.</li>
+      </ol>
+      <figure style="max-width:480px"><img src="ghid/login.jpg" alt="Ecranul de login cu email și parolă" width="960" height="1040" loading="lazy"><figcaption>Ecranul de login. „Am uitat parola” trimite un link pe email.</figcaption></figure>
+      <h3>Instalați-l ca aplicație</h3>
+      <ul>
+        <li><b>Windows (Chrome sau Edge):</b> meniul ⋮ → <i>Transmiteți, salvați și distribuiți</i> → <i>Instalează pagina ca aplicație</i>. Apoi click dreapta pe iconița din bara de jos → <i>Fixați în bara de activități</i>.</li>
+        <li><b>iPhone (Safari):</b> butonul Share → <i>Adaugă pe ecranul principal</i>. Vă logați o dată în aplicația de pe ecran.</li>
+        <li><b>Android (Chrome):</b> meniul ⋮ → <i>Instalează aplicația</i>.</li>
+      </ul>
+      <p>Aplicația se actualizează singură când apare o versiune nouă.</p>
+      <figure class="phone"><img src="ghid/telefon.png" alt="Calculatorul pe telefon, cu bara de preț jos" width="1170" height="1992" loading="lazy"><figcaption>Pe telefon, bara de jos arată mereu prețul. Atingeți-o pentru detalii.</figcaption></figure>
+    </section>
+
+    <section id="ecran">
+      <h2><small>2</small>Ecranul principal</h2>
+      <p>Ecranul are trei coloane: <b>lista de produse</b> în stânga, <b>structura</b> produsului în mijloc și <b>prețul</b> în dreapta. Prețul se recalculează la fiecare cifră pe care o schimbați.</p>
+      <figure><img src="ghid/ecran-principal.jpg" alt="Calculatorul cu lista de produse, structura unei folii laminate și prețul de vânzare" width="2720" height="1720" loading="lazy"><figcaption>Folie laminată PET 12 / LDPE 50 imprimată. Datele sunt de exemplu.</figcaption></figure>
+      <ul>
+        <li><b>Afișare în</b> (sus): alegeți lei sau EUR. Fiecare coleg își alege moneda lui.</li>
+        <li><b>Cursul</b> de lângă: click pe el ca să ajungeți la setările de curs.</li>
+        <li><b>Sincronizat</b>: modificările s-au salvat. Colegii le văd imediat.</li>
+        <li><b>Caută produs</b>: filtrează lista după nume.</li>
+        <li><b>Duplică</b>: copie a produsului deschis, cel mai rapid mod de a face o variantă (altă grosime, altă dimensiune).</li>
+      </ul>
+    </section>
+
+    <section id="folie">
+      <h2><small>3</small>Calcul pentru folie</h2>
+      <ol class="steps">
+        <li>Apăsați <b>+ Nou</b> (sau <b>Duplică</b> pe un produs asemănător) și scrieți numele produsului.</li>
+        <li>Alegeți <b>Folie / rolă</b>.</li>
+        <li>Adăugați straturile <b>de la exterior spre interior</b>: material și grosime în µm. Pentru laminate puneți și stratul de adeziv (2-4 µm). Săgețile ↑ ↓ schimbă ordinea.</li>
+        <li>La <b>Costuri și adaos</b> completați: moneda costurilor voastre, pierderile tehnologice (%), costul de prelucrare (pe kg), alte costuri (pe m²) și adaosul comercial (%).</li>
+        <li>Opțional, lățimea și lungimea rolei, ca să vedeți greutatea și prețul unei role.</li>
+      </ol>
+      <p>Bara colorată de sus arată secțiunea prin folie, cu grosimea fiecărui strat. În dreapta citiți gramajul, randamentul (m²/kg), costul pe kg defalcat și prețul de vânzare.</p>
+      <div class="tip"><b>Exemplu.</b> Pentru <code>FOLIE LAMINATA PET 12MY + LDPE 50MY</code>: strat 1 PET 12, strat 2 adeziv 3, strat 3 LDPE 50.</div>
+    </section>
+
+    <section id="punga">
+      <h2><small>4</small>Calcul pentru pungă și sac</h2>
+      <ol class="steps">
+        <li>Alegeți <b>Pungă / sac</b>. Straturile se completează la fel ca la folie.</li>
+        <li>La <b>Dimensiuni pungă</b> treceți în mm: lățime, înălțime, clapă, header, pliu lateral și pliu de fund.</li>
+        <li>La <b>Accesorii și operații</b> adăugați ce are punga: bandă adezivă, ziplock, gaură euro, perforare, fereastră. La bandă și zip, cantitatea înseamnă numărul de benzi.</li>
+        <li>Completați <b>Confecționare</b> (sudură, tăiere) în lei sau EUR la 1000 de bucăți.</li>
+        <li>Pentru saci rolați sau pachete, completați <b>Bucăți pe rolă / pachet</b> și vedeți și prețul pe rolă.</li>
+      </ol>
+      <figure><img src="ghid/punga.jpg" alt="Pungă BOPP cu dimensiuni, accesorii și preț la 1000 de bucăți" width="2720" height="2796" loading="lazy"><figcaption>Pungă BOPP 130*160(+35)+30 cu bandă adezivă permanentă și gaură euro.</figcaption></figure>
+      <h3>Cum se traduc denumirile din stoc</h3>
+      <div class="tbl"><table>
+        <thead><tr><th>Denumire în stoc</th><th>Ce completați</th></tr></thead>
+        <tbody>
+          <tr><td><code>PUNGI LDPE 350*500*0.05</code></td><td>lățime 350, înălțime 500, LDPE 50 µm</td></tr>
+          <tr><td><code>PUNGI BOPP 130*160(+35)+30 AD PERM</code></td><td>lățime 130, înălțime 160, clapă 35, header 30 (dacă așa e la voi), accesoriu bandă adezivă permanentă × 1</td></tr>
+          <tr><td><code>SACI LDPE 700(2*150)1100*0.05</code></td><td>lățime 700, pliu lateral 150, înălțime 1100, LDPE 50 µm</td></tr>
+          <tr><td><code>PUNGI LAMINATE 200*300(1*50) STAND-UP</code></td><td>lățime 200, înălțime 300, pliu fund desfăcut (100 dacă 50 e adâncimea pliată)</td></tr>
+          <tr><td><code>PUNGI QUADSEAL 150(2*45)370</code></td><td>lățime 150, pliu lateral 45, înălțime 370</td></tr>
+          <tr><td><code>... ZIP</code>, <code>GAURA</code>, <code>MACROPERF</code>, <code>FEREASTRA</code></td><td>accesoriile respective</td></tr>
+        </tbody>
+      </table></div>
+      <div class="note">Pliurile se trec <b>desfăcute</b>, adică toată lățimea de material pe care o consumă. Calculatorul arată sub dimensiuni suprafața și greutatea unei bucăți; verificați-le pe o pungă reală, cântărită.</div>
+    </section>
+
+    <section id="coli">
+      <h2><small>5</small>Coli</h2>
+      <p>Pentru <code>COLI LDPE 500*700MM</code> alegeți <b>Coală / bucată</b>: lățime 500, înălțime 700. Materialul se calculează pe un singur strat (lățime × înălțime). „Tăiere” ține locul confecționării, iar la „Bucăți pe pachet” vedeți și prețul pe pachet.</p>
+    </section>
+
+    <section id="imprimare">
+      <h2><small>6</small>Imprimare</h2>
+      <p>Bifați <b>Produs imprimat</b> în orice produs: folie, pungă sau coală.</p>
+      <figure style="max-width:650px"><img src="ghid/imprimare.jpg" alt="Secțiunea Imprimare cu număr de culori, costuri și cantitatea comenzii" width="1300" height="570" loading="lazy"><figcaption>Câmpurile pentru imprimare.</figcaption></figure>
+      <ul>
+        <li><b>Număr culori</b> și <b>Cost imprimare pe culoare</b> (pe m²): cerneală, solvent, timp de mașină.</li>
+        <li><b>Acoperire (%)</b>: cât din suprafață e imprimat; scade costul de cerneală.</li>
+        <li><b>Clișeu pe culoare</b> și <b>Pregătire mașină</b>: costuri fixe pe comandă.</li>
+        <li><b>Cantitate comandă</b> (kg la folie, bucăți la pungi): costurile fixe se împart la ea. La comenzi mici, prețul pe unitate crește.</li>
+        <li><b>Clișeele se facturează separat</b>: bifat, clișeele nu intră în preț și apar ca sumă separată pentru client.</li>
+      </ul>
+      <figure class="phone" style="max-width:340px"><img src="ghid/pret-imprimare.jpg" alt="Coloana de preț cu folia neimprimată, prețul imprimării și clișeele separat" width="660" height="2368" loading="lazy"><figcaption>Prețul arată separat folia neimprimată, imprimarea și clișeele facturate separat.</figcaption></figure>
+    </section>
+
+    <section id="materiale">
+      <h2><small>7</small>Materiale și accesorii</h2>
+      <p>Tabul <b>Materiale</b> e lista comună de materiale și accesorii. Orice preț schimbat aici recalculează imediat toate produsele care îl folosesc.</p>
+      <figure><img src="ghid/materiale.jpg" alt="Tabul Materiale cu cursul valutar și tabelul de materiale" width="2720" height="1720" loading="lazy"><figcaption>Cursul valutar sus, apoi biblioteca de materiale.</figcaption></figure>
+      <ul>
+        <li><b>Densitate</b> (g/cm³): LDPE 0,92 · LLDPE 0,918 · HDPE 0,95 · BOPP 0,91 · CPP 0,90 · PET 1,39 · PA 1,14 · aluminiu 2,71.</li>
+        <li><b>Preț</b>, <b>Monedă</b> (lei sau EUR, cum vine pe factură) și <b>Unitate</b>: pe kg, sau pe m² pentru materiale cumpărate la suprafață, cum e hârtia.</li>
+        <li><b>Cod</b>: codul din Saga. Ajută importul să recunoască singur materialul.</li>
+        <li><b>Preț actualizat</b>: data și sursa ultimului preț.</li>
+        <li><b>Accesorii</b>, mai jos: fiecare accesoriu se calculează pe <i>m liniar</i> (bandă, zip, pe lățimea pungii), pe <i>bucată</i> (găuri, fereastră, mâner) sau pe <i>m²</i> (perforare).</li>
+      </ul>
+      <div class="note">Etichetele portocalii <b>exemplu</b> și <b>verificați densitatea</b> arată valori care nu sunt încă ale voastre. Corectați-le sau ștergeți rândul.</div>
+    </section>
+
+    <section id="import">
+      <h2><small>8</small>Import prețuri din Saga</h2>
+      <ol class="steps">
+        <li>În SagaWEB scoateți <b>Situația stocurilor</b> pe luna curentă și salvați-o ca PDF sau Excel.</li>
+        <li>În calculator: <b>Materiale → Importă prețuri → Alege fișier</b>. PDF-ul se citește direct.</li>
+        <li>Verificați coloanele. Pentru situația stocurilor, prețul se ia din <b>Sold final ÷ Stoc final</b>, adică prețul mediu ponderat (CMP) al stocului.</li>
+        <li>Folosiți <b>Caută în fișier</b> sau filtrul de categorie și asociați rândurile de materie primă cu materialele din calculator. Produsele finite le lăsați pe „ignoră”.</li>
+        <li>Verificați coloana <b>Diferență</b> și apăsați <b>Aplică</b>.</li>
+      </ol>
+      <figure><img src="ghid/import.jpg" alt="Fereastra de import cu rândurile din fișier asociate cu materialele" width="2496" height="1834" loading="lazy"><figcaption>Două rânduri BOPP de lățimi diferite, asociate cu același material. Prețul devine media ponderată cu stocul.</figcaption></figure>
+      <p>Asocierile se țin minte. Luna următoare încărcați PDF-ul nou și apăsați <b>Aplică</b>. Prețurile importate intră în lei.</p>
+    </section>
+
+    <section id="curs">
+      <h2><small>9</small>Curs valutar</h2>
+      <p>Cursul oficial EUR/lei se actualizează automat în fiecare zi lucrătoare: de la BNR, sau de la Banca Centrală Europeană (BCE) dacă BNR nu răspunde.</p>
+      <ul>
+        <li><b>Adaos peste cursul oficial (%)</b> aduce cursul la cel de vânzare al băncii. Pentru UniCredit: vânzare 5,41 ÷ BNR 5,3428 → <b>1,26%</b>. Verificați procentul o dată pe lună.</li>
+        <li><b>Curs manual</b>: are prioritate față de cursul automat. Folosiți-l pentru o ofertă la un curs anume, apoi ștergeți-l.</li>
+      </ul>
+      <p>Fiecare material, accesoriu și produs are moneda lui. Calculatorul convertește totul în moneda aleasă la <b>Afișare în</b>.</p>
+    </section>
+
+    <section id="formule">
+      <h2><small>10</small>Cum calculează</h2>
+      <div class="formula">gramaj strat (g/m²)   = grosime (µm) × densitate (g/cm³)
+cost material (/m²)   = Σ gramaj/1000 × preț/kg   (sau preț/m²)
+cost cu pierderi      = cost material × (1 + pierderi %)
+prelucrare (/m²)      = cost prelucrare/kg × kg/m² + alte costuri/m²
+imprimare (/m²)       = culori × cost/culoare × acoperire + costuri fixe ÷ m² comandă
+cost total            = materiale cu pierderi + prelucrare + imprimare
+preț de vânzare       = cost total × (1 + adaos %)
+
+film pungă (m²)       = [2 × (lățime + pliu lateral) × (înălțime + header)
+                         + lățime × (clapă + pliu fund)] ÷ 1.000.000
+preț pungă            = (film × cost/m² + accesorii + confecționare) × (1 + adaos %)</div>
+      <p>Marja afișată sub preț e calculată din prețul de vânzare: adaos 20% înseamnă marjă 16,7%.</p>
+    </section>
+
+    <section id="reguli">
+      <h2><small>11</small>Reguli în echipă</h2>
+      <ul>
+        <li>Toți vedeți aceleași materiale, prețuri și produse. O modificare apare la ceilalți în câteva secunde.</li>
+        <li>Prețurile materialelor le actualizează o singură persoană, lunar, din importul Saga.</li>
+        <li>Nu modificați produsul altcuiva ca să faceți o variantă: folosiți <b>Duplică</b> și redenumiți copia.</li>
+        <li>Puneți numele produselor ca în Saga (de ex. <code>PUNGI BOPP 130*160(+35)+30 AD PERM</code>), ca să le găsiți ușor cu căutarea.</li>
+        <li>Conturi noi și roluri le face administratorul în Supabase. Rolul <i>viewer</i> doar vede prețurile, <i>editor</i> poate modifica.</li>
+      </ul>
+    </section>
+
+    <section id="intrebari">
+      <h2><small>12</small>Întrebări frecvente</h2>
+      <dl class="faq">
+        <dt>Prețul arată „–”.</dt>
+        <dd>Un strat nu are material ales, lipsește cursul EUR/lei, sau la imprimare lipsește cantitatea comenzii. Mesajul portocaliu din coloana de preț spune care e cazul.</dd>
+        <dt>Am greșit ceva. Pot anula?</dt>
+        <dd>Nu există buton de anulare. Scrieți valoarea corectă la loc. Un produs șters nu se mai recuperează, deci la variante folosiți Duplică.</dd>
+        <dt>Pe telefon nu văd ultima versiune.</dt>
+        <dd>Închideți aplicația complet și redeschideți-o. Pe iPhone: glisați în sus din bara de jos și împingeți fereastra afară din ecran.</dd>
+        <dt>Am uitat parola.</dt>
+        <dd>Pe ecranul de login scrieți emailul și apăsați „Am uitat parola”. Primiți un link pentru parolă nouă.</dd>
+        <dt>De ce greutatea pungii diferă puțin de cea cântărită?</dt>
+        <dd>Calculul nu include bandă, zip și cerneală. Pierderile de la sudură și tăiere se trec la „Pierderi tehnologice”.</dd>
+      </dl>
+    </section>
+
+    <footer>Capturile din acest ghid folosesc date de exemplu, nu prețurile firmei.</footer>
+  </main>
+</div>
+</body>
+</html>
