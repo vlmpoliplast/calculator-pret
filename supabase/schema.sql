@@ -38,6 +38,14 @@ language sql stable security definer set search_path = public as $$
   select role from public.members where user_id = auth.uid()
 $$;
 
+-- Permisiuni pentru API (accesul real e controlat de regulile RLS de mai jos).
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on public.docs to authenticated;
+grant select on public.members to authenticated;
+revoke all on public.docs from anon;
+revoke all on public.members from anon;
+grant execute on function public.my_role() to authenticated;
+
 alter table public.docs enable row level security;
 alter table public.members enable row level security;
 
