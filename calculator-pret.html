@@ -107,6 +107,29 @@ tfoot td{font-weight:600;border-bottom:0}
 .mats td input,.mats td select{min-width:80px}
 .mats td.nm input{min-width:180px}
 .mats .used{font-size:12px;color:var(--muted);white-space:nowrap}
+.stockchip{display:flex;align-items:center;gap:4px;margin-top:4px;font-size:12px;color:var(--accent);background:var(--accent-soft);border-radius:6px;padding:2px 2px 2px 8px}
+.stockchip span{flex:1;min-width:0}
+.stockchip .btn{padding:2px 8px}
+.stockbox{border:1px solid var(--accent);border-radius:var(--r);padding:12px;background:var(--sunk);margin:4px 0 8px}
+.stockbox table{min-width:620px}
+.stockbox tr.skip td{color:var(--muted)}
+@media (max-width:720px){
+  .layers thead{display:none}
+  .layers tr.lrow,.layers tfoot tr{display:grid;grid-template-columns:30px repeat(3,minmax(0,1fr));gap:6px 8px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .layers tr.lrow td,.layers tfoot td{border:0;padding:0}
+  .layers tr.lrow td:nth-child(2),.layers tfoot td:nth-child(2){grid-column:2/5}
+  .layers tr.lrow td:nth-child(3){grid-column:2;grid-row:2}
+  .layers tr.lrow td:nth-child(4){grid-column:3;grid-row:2;align-self:center}
+  .layers tr.lrow td:nth-child(5){grid-column:4;grid-row:2;align-self:center}
+  .layers tr.lrow td:nth-child(6){grid-column:2/5;grid-row:3;text-align:right}
+  .layers tr.lrow td[data-label]::before{content:attr(data-label);display:block;font:500 11px var(--font-ui);color:var(--muted);text-align:left}
+  .layers tr.lrow .th{width:100%}
+  .layers .mat{min-width:0;width:100%}
+  .layers tfoot td:first-child,.layers tfoot td:last-child{display:none}
+  .layers tfoot td:nth-child(3){grid-column:2}.layers tfoot td:nth-child(4){grid-column:3}.layers tfoot td:nth-child(5){grid-column:4}
+  .layers tr.stockrow{display:block}.layers tr.stockrow td{display:block;padding:0}
+  .tbl-wrap:has(table.layers){overflow-x:visible}
+}
 .catalog{border:1px solid var(--accent);border-radius:var(--r);padding:14px;margin-bottom:12px;background:var(--sunk)}
 .catgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
 .catgrid b{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:4px}
@@ -163,7 +186,7 @@ tfoot td{font-weight:600;border-bottom:0}
 (() => {
 "use strict";
 const LAYER_COLORS = ["--l1","--l2","--l3","--l4","--l5","--l6","--l7","--l8"];
-const S = { db:null, materials:new Map(), accessories:new Map(), products:new Map(), offers:new Map(), showArchived:false, isAdmin:false, restore:{file:null,msg:""}, userEmail:"", display:"EUR", legacy:"EUR", fx:{bnr:null,markupPct:0,manualRate:""}, company:{overheadPct:0, wastePct:5}, sel:null, tab:"calc",
+const S = { db:null, materials:new Map(), accessories:new Map(), products:new Map(), offers:new Map(), stock:null, stockOpen:null, showArchived:false, isAdmin:false, restore:{file:null,msg:""}, userEmail:"", display:"EUR", legacy:"EUR", fx:{bnr:null,markupPct:0,manualRate:""}, company:{overheadPct:0, wastePct:5}, sel:null, tab:"calc",
   loadedM:false, loadedP:false, canWrite:true, filter:"" };
 let draft = null; // local copy of selected product being edited
 
@@ -294,7 +317,11 @@ function calc(p){
     const m = S.materials.get(l.materialId); const t = num(l.thickness);
     if (!m){ missing++; rows.push({i,t,g:0,c:0,m:null}); thick+=t; return; }
     const g = t * num(m.density);                       // µm × g/cm³ = g/m²
-    const pr = conv(num(m.price), itemCur(m)); const c = m.priceUnit === "m2" ? pr : g/1000 * pr; // cost / m²
+    // rolă aleasă din stoc: prețul ei (lei/kg) și pierderea la margine (lățime rolă ÷ lățime necesară)
+    const st = l.stock && num(l.stock.price) > 0 ? l.stock : null;
+    const trim = st && num(st.need) > 0 && num(st.width) >= num(st.need) ? num(st.width)/num(st.need) : 1;
+    const pr = st ? conv(num(st.price), "RON") : conv(num(m.price), itemCur(m));
+    const c = (!st && m.priceUnit === "m2") ? pr : g/1000 * pr * trim; // cost / m²
     thick+=t; gsm+=g; matM2+=c; rows.push({i,t,g,c,m});
   });
   const kgM2 = gsm/1000;
@@ -335,6 +362,69 @@ function calc(p){
     rows, thick, gsm, kgM2, matM2, matWasteM2, procM2, costM2, priceM2, missing,
     matKg:perKg(matM2), costKg:perKg(costM2), priceKg:perKg(priceM2), profitM2: priceM2-costM2-overheadM2,
     area, rollKg: area*kgM2, rollCost: area*costM2, rollPrice: area*priceM2, m2PerKg: kgM2>0?1/kgM2:NaN };
+}
+
+// ---------- role din stoc ----------
+// Din denumirea Saga: „FOLIE PP 1100*0.03” → 1100 mm, 30 µm; „FOLIE BOPP 450MM 30MY” → 450 mm, 30 µm
+function parseRoll(name){
+  const n = String(name||"").toUpperCase().replace(/,/g,".");
+  let width = null, thick = null, m;
+  if ((m = n.match(/(\d{2,4})\s*(?:MM)?\s*[*X]\s*0?\.(\d{2,3})\b/))){ width = +m[1]; thick = Math.round(parseFloat("0."+m[2])*1000); }
+  else if ((m = n.match(/(\d{2,4})\s*(?:MM)?\s*[*X]\s*(\d{1,3})\s*MY/))){ width = +m[1]; thick = +m[2]; }
+  else if ((m = n.match(/\b(\d{2,4})\s*(?:MM)?\s+(\d{1,3})\s*MY/))){ width = +m[1]; thick = +m[2]; }
+  else {
+    const w = n.match(/(\d{2,4})\s*MM/);
+    const t = n.match(/(\d{1,3})\s*MY/);
+    if (w) width = +w[1]; if (t) thick = +t[1];
+  }
+  if (!(width >= 20 && width <= 3000) || !(thick >= 5 && thick <= 500)) return null;
+  return { width, thick };
+}
+function stockRowsFromImport(lines){
+  return lines.filter(l => /^FOLIE|^FILM/i.test(l.name) && l.qty > 0 && (!l.um || /^kg$/.test(l.um)))
+    .map(l => { const r = parseRoll(l.name); return r && { code:l.code, name:l.name, family:famOf({name:l.name}), width:r.width, thick:r.thick, qty:Math.round(l.qty*10)/10, price:Math.round(l.price*10000)/10000 }; })
+    .filter(Boolean);
+}
+function stockPanel(l){
+  const box = h("div",{class:"stockbox"});
+  const st = S.stock;
+  if (!st || !st.rows || !st.rows.length){
+    box.append(h("p",{style:"margin:0"}, h("strong",null,"Nu există stoc importat. "),
+      "Mergeți în Materiale → Importă prețuri → încărcați „Situația stocurilor” din Saga → Aplică. Calculatorul păstrează atunci rolele de folie din stoc (lățime, grosime, kg, preț)."));
+    return box;
+  }
+  const m = S.materials.get(l.materialId), fam = m ? famOf(m) : "";
+  const ui = S.stockUi || (S.stockUi = {need: "", anyThick:false, anyFam:false});
+  if (ui.need === "" && num(draft.widthMm) > 0 && (draft.type||"folie")==="folie") ui.need = num(draft.widthMm);
+  const list = h("div",{class:"tbl-wrap"});
+  const draw = () => {
+    const need = num(ui.need), t = num(l.thickness);
+    let rows = st.rows.filter(r => (ui.anyFam || !fam || r.family === fam) && (ui.anyThick || !t || Math.abs(r.thick - t) <= 1));
+    rows = rows.map(r => ({...r, ok: !need || r.width >= need, trim: need && r.width >= need ? (r.width-need)/r.width*100 : NaN}))
+      .sort((a,b) => (b.ok - a.ok) || (a.ok ? a.width - b.width : b.width - a.width)).slice(0, 15);
+    list.replaceChildren(rows.length ? h("table",null,
+      h("thead",null,h("tr",null,h("th",null,"Rolă în stoc"),h("th",{class:"r"},"Lățime"),h("th",{class:"r"},"µm"),h("th",{class:"r"},"Stoc kg"),h("th",{class:"r"},"lei/kg"),h("th",{class:"r"},"Margine"),h("th",null,""))),
+      h("tbody",null, rows.map(r => h("tr",{class: r.ok ? "" : "skip"},
+        h("td",null, h("div",{text:r.name}), h("div",{class:"hint mono",style:"margin:0",text:r.code})),
+        h("td",{class:"r num",text:fmt(r.width,0)}), h("td",{class:"r num",text:fmt(r.thick,0)}),
+        h("td",{class:"r num",text:fmt(r.qty,1)}), h("td",{class:"r num",text:fmt(r.price,2)}),
+        h("td",{class:"r num",text: r.ok ? (need ? fmt(r.trim,1)+"%" : "—") : "prea îngustă"}),
+        h("td",{class:"acts"}, h("button",{class:"btn",disabled:!S.canWrite||!r.ok,onclick:()=>{
+          l.stock = {code:r.code, name:r.name, width:r.width, thick:r.thick, price:r.price, need: need || r.width};
+          l.thickness = r.thick; S.stockOpen = null; saveDraft(); renderEditor(); }},"Folosește"))))))
+      : h("p",{class:"hint",text:`Nicio rolă ${fam ? fam+" " : ""}${!ui.anyThick && t ? "de "+t+" µm " : ""}în stoc. Bifați „orice grosime” sau „orice familie”.`}));
+  };
+  const needIn = h("input",{type:"number",id:"st-need",value:ui.need,placeholder:"ex. 710",oninput:(e)=>{ ui.need = e.target.value===""? "" : num(e.target.value); draw(); }});
+  const cb = (id, label, key) => h("label",{class:"f",for:id,style:"flex-direction:row;align-items:center;gap:6px;flex:0 0 auto;color:var(--ink);font-size:13px"},
+    h("input",{type:"checkbox",id,style:"width:auto",checked:!!ui[key],onchange:(e)=>{ ui[key]=e.target.checked; draw(); }}), label);
+  box.append(
+    h("div",{class:"row",style:"align-items:flex-end"},
+      h("label",{class:"f",for:"st-need",style:"flex:0 1 200px"},"Lățime necesară (mm)", needIn),
+      cb("st-anyt","orice grosime","anyThick"), cb("st-anyf",`orice familie${fam?" (nu doar "+fam+")":""}`,"anyFam")),
+    list,
+    h("p",{class:"hint",text:`Stoc importat pe ${new Date(st.importedAt).toLocaleDateString("ro-RO")} din ${st.source||"Saga"} (${st.rows.length} role). „Margine” = cât din lățimea rolei se pierde la tăiere; se adaugă la costul stratului. Prețul rolei (CMP din stoc) înlocuiește prețul materialului doar pentru acest strat.`}));
+  draw();
+  return box;
 }
 
 // Imprimare: cost variabil pe m² (pe culoare, după acoperire) + costuri fixe pe comandă (clișee, pregătire),
@@ -489,14 +579,20 @@ function renderEditor(){
     const g = h("td",{class:"r num"}), c = h("td",{class:"r num"});
     refs.layerRows.push({g,c});
     const move = (d) => { const j=i+d; if (j<0||j>=draft.layers.length) return; [draft.layers[i],draft.layers[j]]=[draft.layers[j],draft.layers[i]]; saveDraft(); renderEditor(); };
-    tb.append(h("tr",null,
+    const chip = l.stock ? h("div",{class:"stockchip"},
+      h("span",{text:`Din stoc: ${l.stock.name} · ${fmt(num(l.stock.price),2)} lei/kg${num(l.stock.need)>0 && num(l.stock.width)>num(l.stock.need) ? ` · margine ${fmt((num(l.stock.width)-num(l.stock.need))/num(l.stock.width)*100,1)}% (${fmt(num(l.stock.width),0)} pt ${fmt(num(l.stock.need),0)} mm)` : ""}`}),
+      S.canWrite ? h("button",{class:"btn ghost",type:"button",title:"Renunță la rola din stoc; se folosește prețul materialului",onclick:()=>{ delete l.stock; saveDraft(); renderEditor(); }},"✕") : null) : null;
+    g.setAttribute("data-label","g/m²"); c.setAttribute("data-label",`${cur()}/m²`);
+    tb.append(h("tr",{class:"lrow"},
       h("td",null,h("span",{class:"sw",style:`background:${color}`}), " ", String(i+1)),
-      h("td",null,sel), h("td",null,th), g, c,
+      h("td",null,sel,chip), h("td",{"data-label":"µm"},th), g, c,
       h("td",{class:"acts"},
+        h("button",{class:"btn ghost",title:"Alege rola din stoc după lățime",disabled:!S.canWrite,onclick:()=>{ S.stockOpen = S.stockOpen===l.id ? null : l.id; renderEditor(); }}, S.stockOpen===l.id ? "Închide stoc" : "Din stoc"),
         h("button",{class:"btn ghost",title:"Mută mai sus","aria-label":"Mută mai sus",disabled:!S.canWrite||i===0,onclick:()=>move(-1)},"↑"),
         h("button",{class:"btn ghost",title:"Mută mai jos","aria-label":"Mută mai jos",disabled:!S.canWrite||i===draft.layers.length-1,onclick:()=>move(1)},"↓"),
         h("button",{class:"btn ghost danger",title:"Elimină stratul","aria-label":"Elimină stratul",disabled:!S.canWrite||draft.layers.length<2,
           onclick:()=>{ draft.layers.splice(i,1); saveDraft(); renderEditor(); }},"✕"))));
+    if (S.stockOpen === l.id) tb.append(h("tr",{class:"stockrow"}, h("td",{colspan:"6"}, stockPanel(l))));
   });
   refs.foot = {t:h("td",{class:"r num"}),g:h("td",{class:"r num"}),c:h("td",{class:"r num"})};
   bd.append(h("div",{class:"tbl-wrap"}, h("table",{class:"layers"},
@@ -1237,8 +1333,10 @@ async function applyImport(btn){
     }
     for (const l of IMP.lines) if (!l.target && (l.key in IMP.overrides)) S.importMap[l.key] = "__ignore";
     await S.db.doc("settings/importMap").set({map:S.importMap, updatedAt:now});
+    const rolls = stockRowsFromImport(IMP.lines||[]);
+    if (rolls.length){ S.stock = {importedAt:now, source:src, rows:rolls}; await S.db.doc("stock/current").set(S.stock); }
     IMP = null; status("Salvat");
-    toast(`${upd} materiale actualizate${add?`, ${add} adăugate`:""}`);
+    toast(`${upd} materiale actualizate${add?`, ${add} adăugate`:""}${S.stock&&S.stock.importedAt===now?` · ${S.stock.rows.length} role în stoc`:""}`);
   } catch(e){ writeError(e); btn.disabled=false; }
   renderMaterials();
 }
@@ -1344,7 +1442,8 @@ function renderImport(){
     lines.length ? h("div",{class:"preview"}, h("table",null,
       h("thead",null,h("tr",null,h("th",null,"Din fișier"),h("th",{class:"r"},`Preț ${c}/kg`),h("th",{class:"r"},"Cantitate"),h("th",null,"Material în calculator"),h("th",{class:"r"},"Preț actual"),h("th",{class:"r"},"Preț nou"),h("th",{class:"r"},"Diferență"))),
       tb)) : h("p",{class:"note",style:"margin-top:10px",text:"Nu am găsit rânduri cu preț. Verificați rândul capului de tabel și coloanele de mai sus."})));
-  const applyBtn = h("button",{class:"btn primary",disabled:!(nUpd+nNew)||!S.canWrite},`Aplică: ${nUpd} actualizări${nNew?` + ${nNew} noi`:""}`);
+  const nRolls = stockRowsFromImport(lines).length;
+  const applyBtn = h("button",{class:"btn primary",disabled:!(nUpd+nNew+nRolls)||!S.canWrite},`Aplică: ${nUpd} ${nUpd===1?"actualizare":"actualizări"}${nNew?` + ${nNew} noi`:""}${nRolls?` · salvează ${nRolls} role în stoc`:""}`);
   applyBtn.addEventListener("click",()=>applyImport(applyBtn));
   bd.append(h("div",{class:"summary"}, h("span",{class:"hint",style:"margin:0",text:"Prețurile noi se aplică imediat la toate produsele care folosesc materialele respective."}), h("span",{class:"spacer"}),
     h("button",{class:"btn",onclick:closeImport},"Anulează"), applyBtn));
@@ -1413,6 +1512,7 @@ renderAll();
   db.doc("settings/general").onSnapshot((d)=>{
     if (d.exists && d.data().currency){ S.legacy = normCur(d.data().currency) || "EUR"; if(!activeInside("view-calc")&&!activeInside("view-mat")) renderAll(); }
   }, ()=>{});
+  db.doc("stock/current").onSnapshot((d)=>{ S.stock = d.exists ? d.data() : null; }, ()=>{});
   db.collection("offers").onSnapshot((snap)=>{
     S.offers = new Map(snap.docs.map(d=>[d.id, d.data()]));
     if (S.tab==="calc" && !activeInside("view-calc")) renderHistory();
