@@ -1,0 +1,15 @@
+name: Supabase activ
+# Proiectele Supabase gratuite se pun pe pauză după 7 zile fără activitate.
+# Zilnic apelăm funcția ping() (vezi supabase/actualizare-2026-12.sql) cu cheia publică din docs/config.js.
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 .github/scripts/supabase_ping.py

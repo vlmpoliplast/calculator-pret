@@ -26,16 +26,21 @@ După orice modificare în `calculator-pret.html` sau `shell/`, rulați `python3
    - **Redirect URLs**: aceeași adresă.
 4. **Project Settings → API**: copiați **Project URL** și cheia **anon / publishable** în `docs/config.js`.
 
+5. Dacă baza a fost instalată înainte de decembrie 2026: rulați o dată și `supabase/actualizare-2026-12.sql` (acces doar pentru invitați, „cine a modificat ultima dată”, semnul zilnic de activitate). La final vă arată lista celor care au acces.
+
 ### 2. GitHub Pages
 **Settings → Pages → Build and deployment**: Source **Deploy from a branch**, Branch **main**, folder **/docs** → **Save**. După 1-2 minute aplicația apare la adresa afișată acolo.
 
 ## Colegii
-- **Adăugare:** Supabase → **Authentication → Users → Invite user** → emailul colegului. Primește un email, apasă linkul și își alege parola.
+- **Adăugare:** Supabase → **Authentication → Users → Invite user** → emailul colegului. Primește un email, apasă linkul și își alege parola. Doar conturile invitate primesc acces automat; un cont creat altfel trebuie adăugat de mână în tabelul `members`.
 - **Rol:** Supabase → **Table Editor → members** → coloana `role`:
   - `editor`: modifică (implicit)
   - `viewer`: doar vede prețurile
   - `admin`: administrator
 - **Scoatere:** Authentication → Users → utilizatorul → **Delete user**.
+
+## Proiectul Supabase gratuit
+Supabase pune pe pauză proiectele gratuite fără activitate 7 zile. Workflow-ul `.github/workflows/supabase-activ.yml` apelează zilnic funcția `ping()` ca proiectul să rămână activ. Dacă eșuează, GitHub vă trimite email (de obicei: funcția nu a fost creată încă sau proiectul e deja pe pauză → reporniți-l din panoul Supabase).
 
 ## Instalare ca aplicație
 - **iPhone (Safari):** Share → **Adaugă pe ecranul principal**

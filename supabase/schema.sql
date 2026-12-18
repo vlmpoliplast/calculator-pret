@@ -17,10 +17,11 @@ create table if not exists public.members (
   role    text not null default 'editor' check (role in ('viewer','editor','admin'))
 );
 
--- Fiecare utilizator invitat devine automat membru cu rol de editor.
+-- Fiecare utilizator invitat („Invite user”) devine automat membru cu rol de editor. Conturile neinvitate nu primesc acces.
 create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
+  if new.invited_at is null then return new; end if;
   insert into public.members(user_id, email, role) values (new.id, new.email, 'editor')
   on conflict (user_id) do nothing;
   return new;
@@ -60,6 +61,26 @@ create policy "editorii adaugă"   on public.docs for insert to authenticated wi
 create policy "editorii modifică" on public.docs for update to authenticated using (public.my_role() in ('editor','admin')) with check (public.my_role() in ('editor','admin'));
 create policy "editorii șterg"    on public.docs for delete to authenticated using (public.my_role() in ('editor','admin'));
 create policy "fiecare își vede rolul" on public.members for select to authenticated using (user_id = auth.uid());
+
+-- updated_by / updated_at: cine și când a modificat ultima dată.
+create or replace function public.docs_set_updated() returns trigger
+language plpgsql as $$
+begin
+  new.updated_by := auth.uid();
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists docs_set_updated_trg on public.docs;
+create trigger docs_set_updated_trg before insert or update on public.docs
+  for each row execute function public.docs_set_updated();
+
+-- Semn de activitate apelat zilnic din GitHub, ca proiectul gratuit să nu fie pus pe pauză. Nu întoarce date.
+create or replace function public.ping() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists(select 1 from public.docs)
+$$;
+revoke all on function public.ping() from public;
+grant execute on function public.ping() to anon, authenticated;
 
 -- Actualizări în timp real între colegi.
 alter table public.docs replica identity full;
