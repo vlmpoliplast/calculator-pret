@@ -437,7 +437,8 @@ function stockPanel(l){
   const list = h("div",{class:"tbl-wrap"});
   const draw = () => {
     const need = num(ui.need), t = num(l.thickness);
-    let rows = st.rows.filter(r => (ui.anyFam || !fam || r.family === fam) && (ui.anyThick || !t || Math.abs(r.thick - t) <= 1));
+    const want = m ? variantsOf(m.name) : "";   // aceeași variantă ca materialul stratului (metalizat, alb, mat…)
+    let rows = st.rows.filter(r => (ui.anyFam || !fam || (r.family === fam && variantsOf(r.name) === want)) && (ui.anyThick || !t || Math.abs(r.thick - t) <= 1));
     rows = rows.map(r => { const cut = need ? rollCut(r.width, need) : null; return {...r, ok: !need || !!cut, cut, trim: cut ? cut.trimPct : NaN}; })
       .sort((a,b) => (b.ok - a.ok) || (a.ok ? (a.cut && b.cut ? a.trim - b.trim : 0) || a.width - b.width : b.width - a.width)).slice(0, 15);
     list.replaceChildren(rows.length ? h("table",null,
@@ -458,7 +459,7 @@ function stockPanel(l){
   box.append(
     h("div",{class:"row",style:"align-items:flex-end"},
       h("label",{class:"f",for:"st-need",style:"flex:0 1 200px"},"Lățime necesară (mm)", needIn),
-      cb("st-anyt","orice grosime","anyThick"), cb("st-anyf",`orice familie${fam?" (nu doar "+fam+")":""}`,"anyFam")),
+      cb("st-anyt","orice grosime","anyThick"), cb("st-anyf",`orice familie sau variantă${fam?" (nu doar "+fam+(m && variantsOf(m.name) ? " "+variantsOf(m.name) : "")+")":""}`,"anyFam")),
     list,
     h("p",{class:"hint",text:`Stoc importat pe ${new Date(st.importedAt).toLocaleDateString("ro-RO")} din ${st.source||"Saga"} (${st.rows.length} role). „Margine” = cât din lățimea rolei rămâne nefolosit după ce se taie din ea fâșii de lățimea necesară (de ex. rola 1100 pentru 350 mm → 3 fâșii, se pierd 50 mm = 4,5%); pierderea se adaugă la costul stratului. Prețul rolei (CMP din stoc) înlocuiește prețul materialului doar pentru acest strat.`}));
   draw();
@@ -611,7 +612,29 @@ async function saveStructure(form){
   LIB.save = null; renderLib();
 }
 
-let LIB = null;  // { q, type, save:{name,apps,note} | null }
+// Stoc (din „Situația stocurilor” Saga): rolele de aceeași familie și grosime (±1 µm) pentru fiecare folie a structurii.
+// Adezivul și cerneala nu sunt role, nu se verifică.
+// Varianta unei folii, din denumire (și din prescurtările din Saga): o rolă e potrivită doar dacă are aceeași variantă.
+const VARIANT_TOKENS = { metalizat:["metalizat","metalizata","metal","met","vmpet","metpet","metopp"], alb:["alb","alba","white"], sidefat:["sidefat","sidefata","cavitat","perlat"],
+  mat:["mat","mata","matt"], antifog:["antifog","anti-fog"], negru:["negru","neagra","black"], color:["color","colorat","colorata"], barier:["barier","bariera","alox","siox"] };
+function variantsOf(text){
+  const toks = new Set(normKey(text).split(/[^a-z0-9-]+/).filter(Boolean));
+  return Object.keys(VARIANT_TOKENS).filter(k => VARIANT_TOKENS[k].some(t => toks.has(t))).sort().join(",");
+}
+function libStock(x){
+  const rows = (S.stock && S.stock.rows) || [];
+  const out = [];
+  for (const [fam, hint, t] of x.layers){
+    if (fam === "Adeziv" || fam === "Cerneală / lac") continue;
+    const fams = [fam, ...(FAM_FALLBACK[fam]||[])];
+    const want = variantsOf(hint);
+    const m = rows.filter(r => fams.includes(r.family) && Math.abs(num(r.thick) - t) <= 1 && variantsOf(r.name) === want);
+    out.push({ fam, hint, t, n: m.length, kg: m.reduce((a,r) => a + num(r.qty), 0),
+      wMin: m.length ? Math.min(...m.map(r => num(r.width))) : 0, wMax: m.length ? Math.max(...m.map(r => num(r.width))) : 0 });
+  }
+  return { layers: out, ok: out.filter(l => l.n).length, all: out.length };
+}
+let LIB = null;  // { q, type, save:{name,apps,note} | null, inStock }
 function openLib(q, withSave){
   LIB = { q: q || "", type: "", save: withSave && draft ? { name: draft.name || "", apps: draft.aplicatie || "", note: "" } : null };
   let d = $("lib-dlg");
@@ -626,7 +649,16 @@ function renderLib(){
   const results = h("div",{style:"display:flex;flex-direction:column;gap:8px"});
   const draw = () => {
     const r = libSearch(L.q); let list = r.list.filter(x => !L.type || x.type === L.type);
+    const hasStock = !!(S.stock && S.stock.rows && S.stock.rows.length);
+    const st = new Map(list.map(x => [x, libStock(x)]));
+    if (hasStock){
+      if (L.inStock) list = list.filter(x => { const k = st.get(x); return k.all && k.ok === k.all; });
+      // întâi structurile cu cele mai multe folii în stoc (ordinea de căutare rămâne la egalitate)
+      list = list.map((x,i) => [x,i]).sort((a,b) => (st.get(b[0]).ok/Math.max(1,st.get(b[0]).all)) - (st.get(a[0]).ok/Math.max(1,st.get(a[0]).all)) || a[1]-b[1]).map(a => a[0]);
+    }
     results.replaceChildren();
+    if (!hasStock) results.append(h("p",{class:"note",style:"margin:0"}, h("strong",null,"Stocul nu e importat. "),
+      "În tabul Materiale → Importă prețuri încărcați „Situația stocurilor” din Saga: prețurile se actualizează și aici vedeți ce structuri puteți face din foliile pe care le aveți."));
     if (r.partial) results.append(h("p",{class:"hint",style:"margin:0",text:"Nicio structură nu se potrivește cu toate cuvintele; acestea se potrivesc parțial."}));
     if (!list.length){ results.append(h("p",{class:"hint",text:"Nicio structură găsită. Încercați alt cuvânt (de ex. cafea, pâine, legume, carne) sau salvați structura unui produs."})); return; }
     const grp = (title, items) => { if (!items.length) return; results.append(h("p",{class:"libgrp",text:title}));
@@ -641,6 +673,10 @@ function renderLib(){
         results.append(h("div",{class:"scard"},
           h("h3",null, x.name, x.own ? h("span",{class:"chip own",text:"a voastră"}) : null),
           h("div",{class:"lay",text: `${TYPE_LABEL[x.type]||""} · ${libSummary(x)}`}),
+          hasStock ? (() => { const k = st.get(x); return h("div",{class:"meta"},
+            h("strong",{style:`color:${k.ok===k.all ? "var(--accent)" : "var(--warn)"}`, text: k.ok===k.all ? "Toate foliile în stoc: " : `În stoc ${k.ok} din ${k.all} folii: `}),
+            k.layers.map((l,i) => h("span",{style:l.n ? "" : "color:var(--warn)", text:(i ? " · " : "") + `${l.fam === "Coex / barieră" && l.hint ? l.hint.toUpperCase() : l.fam === "Hârtie / Kraft" ? "Kraft" : l.fam}${l.hint && variantsOf(l.hint) ? " "+l.hint : ""} ${fmt(l.t,0)} µm ` +
+              (l.n ? `✓ ${l.n} ${l.n===1?"rolă":"role"}, ${fmt(l.kg,0)} kg, ${l.wMin===l.wMax ? fmt(l.wMin,0) : fmt(l.wMin,0)+"–"+fmt(l.wMax,0)} mm` : "✗ lipsă")}))); })() : null,
           h("div",{class:"meta"}, (x.apps||[]).map(a => h("span",{class:"chip app",text:a})),
             ` ≈ ${fmt(gsm,1)} g/m²` + (c.missing ? "" : ` · materiale ≈ ${fmt(c.matKg,2)} ${cur()}/kg`)),
           (x.note || miss.length || x.by) ? h("div",{class:"meta"},
@@ -656,6 +692,8 @@ function renderLib(){
   };
   const q = h("input",{type:"search",id:"lib-q",value:L.q,placeholder:"Aplicație: cafea, pâine, legume, carne, congelate…","aria-label":"Caută după aplicație",
     oninput:(e)=>{ L.q = e.target.value; draw(); }});
+  const sc = S.stock && S.stock.rows && S.stock.rows.length ? h("label",{style:"display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap"},
+    h("input",{type:"checkbox",style:"width:auto",checked:!!L.inStock,onchange:(e)=>{ L.inStock = e.target.checked; draw(); }}), "Doar cu toate foliile în stoc") : null;
   const ts = h("select",{"aria-label":"Tip produs",style:"width:auto",onchange:(e)=>{ L.type = e.target.value; draw(); }},
     h("option",{value:""},"Toate tipurile"), h("option",{value:"punga"},"Pungi"), h("option",{value:"folie"},"Folii / role"));
   ts.value = L.type;
@@ -675,8 +713,8 @@ function renderLib(){
       !L.save && draft && S.canWrite ? h("button",{class:"btn",type:"button",onclick:()=>{ L.save = { name: draft.name||"", apps: draft.aplicatie||"", note:"" }; renderLib(); }},"Salvează structura produsului") : null,
       h("button",{class:"btn ghost",type:"button","aria-label":"Închide",onclick:closeLib},"✕")),
     h("div",{class:"bd"}, saveBox,
-      h("div",{class:"libtools"}, q, ts),
-      h("p",{class:"hint",style:"margin:0",text:"Structurile tipice sunt orientative: grosimile, bariera și sudura se confirmă cu clientul, mașina de ambalat și fișele tehnice. „Creează produs” face un produs nou cu materialele voastre din aceeași familie; nu schimbă produsul deschis."}),
+      h("div",{class:"libtools"}, q, ts, sc),
+      h("p",{class:"hint",style:"margin:0",text:"Structurile tipice sunt orientative: grosimile, bariera și sudura se confirmă cu clientul, mașina de ambalat și fișele tehnice. „Creează produs” face un produs nou cu materialele voastre din aceeași familie; nu schimbă produsul deschis. Stocul se potrivește după familie, grosime (±1 µm) și variantă (metalizat, alb, mat…) din denumirea Saga. Rola exactă din stoc (după lățime) o alegeți apoi la fiecare strat, cu „Din stoc”."}),
       results));
   draw();
 }
