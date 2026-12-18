@@ -4,6 +4,13 @@ Calculează costul și prețul de vânzare pentru folii și pungi multistrat: ma
 
 Aplicația este o pagină web (GitHub Pages) cu datele într-o bază Supabase. Se poate instala pe telefon și pe calculator ca aplicație.
 
+## Structuri după aplicație
+Butonul **Structuri** (lângă „+ Nou”) caută după aplicație (cafea, pâine, legume, carne, congelate…) în:
+- **structuri tipice**, orientative, scrise în `calculator-pret.html` (`STRUCT_LIB`);
+- **structurile voastre**, salvate din produse cu „Salvează structura în bibliotecă” (în Supabase, colecția `structures`; le vede toată echipa, doar adminul le șterge).
+
+„Creează produs” face un produs nou cu materialele voastre din aceeași familie (BOPP, PET, PE…). Straturile pentru care nu aveți material rămân de ales.
+
 ## Structura
 | Fișier | Rol |
 |---|---|

@@ -429,6 +429,26 @@ tfoot td{font-weight:600;border-bottom:0}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:6px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none}
 .toast.on{opacity:1}
 @media (prefers-reduced-motion:reduce){.toast{transition:none}}
+
+/* biblioteca de structuri */
+dialog.lib{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);color:var(--ink);padding:0;width:min(860px,calc(100vw - 24px));max-height:calc(100vh - 40px)}
+dialog.lib::backdrop{background:rgba(10,20,24,.45)}
+dialog.lib .hd{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--surface);z-index:1}
+dialog.lib .hd h2{margin:0;font-size:15px;flex:1}
+dialog.lib .bd{padding:14px;display:flex;flex-direction:column;gap:12px}
+.libtools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.libtools input[type=search]{flex:1 1 260px}
+.libgrp{margin:6px 0 0;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600}
+.scard{border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:start}
+.scard h3{margin:0;font-size:14px}
+.scard .lay{font-family:var(--font-num);font-size:13px}
+.scard .meta{font-size:12px;color:var(--muted)}
+.scard .sacts{grid-row:1/span 4;grid-column:2;display:flex;flex-direction:column;gap:6px;align-items:stretch;min-width:max-content}
+.chip.app{background:var(--accent-soft);color:var(--ink);border-radius:999px;padding:1px 8px;font-size:11px;margin-right:4px;display:inline-block}
+.chip.own{background:var(--warn-soft);color:var(--warn);border-radius:999px;padding:1px 8px;font-size:11px;margin-left:6px}
+.libsave{border:1px dashed var(--accent);border-radius:var(--r);padding:10px 12px;background:var(--sunk)}
+.libhint{font-size:13px;margin:-6px 0 12px;color:var(--muted)}
+@media (max-width:600px){.scard{grid-template-columns:1fr}.scard .sacts{grid-row:auto;grid-column:1;flex-direction:row}}
 </style>
 
 <div class="wrap">
@@ -452,7 +472,7 @@ tfoot td{font-weight:600;border-bottom:0}
 (() => {
 "use strict";
 const LAYER_COLORS = ["--l1","--l2","--l3","--l4","--l5","--l6","--l7","--l8"];
-const S = { db:null, materials:new Map(), accessories:new Map(), products:new Map(), offers:new Map(), stock:null, stockOpen:null, showArchived:false, isAdmin:false, restore:{file:null,msg:""}, userEmail:"", display:"EUR", legacy:"EUR", fx:{bnr:null,markupPct:0,manualRate:""}, company:{overheadPct:0, wastePct:5}, sel:null, tab:"calc",
+const S = { db:null, materials:new Map(), accessories:new Map(), products:new Map(), offers:new Map(), structures:new Map(), stock:null, stockOpen:null, showArchived:false, isAdmin:false, restore:{file:null,msg:""}, userEmail:"", display:"EUR", legacy:"EUR", fx:{bnr:null,markupPct:0,manualRate:""}, company:{overheadPct:0, wastePct:5}, sel:null, tab:"calc",
   loadedM:false, loadedP:false, canWrite:true, filter:"" };
 let draft = null; // local copy of selected product being edited
 
@@ -727,6 +747,206 @@ function printCalc(p, kgM2, areaPerUnit){
   return { n, cov, varM2, cliche, setup, fixed, fixM2, orderArea, q, sep: !!pr.clicheSeparate, m2: varM2 + fixM2, noQty: !(orderArea > 0) && fixed > 0 };
 }
 
+// ---------- biblioteca de structuri ----------
+// Structuri tipice (orientative) după aplicație + structurile salvate de echipă (Supabase, colecția „structures”).
+// Strat: [familie, cuvinte din numele materialului preferat, grosime µm]. Adezivul de laminare ≈ 2,5 µm (≈ 2,75 g/m²).
+const AD = ["Adeziv","",2.5];
+const STRUCT_LIB = [
+  {id:"t-cafea-alu", name:"Cafea – PET / aluminiu / PE (barieră maximă)", type:"punga", apps:["cafea boabe","cafea măcinată","espresso"],
+   layers:[["PET","transparent",12],AD,["Aluminiu","",9],AD,["LDPE","",70]], note:"Pentru boabe: supapă de degazare. Zip opțional. Păstrează aroma cel mai bine."},
+  {id:"t-cafea-mpet", name:"Cafea – PET / PET metalizat / PE (fără aluminiu)", type:"punga", apps:["cafea măcinată","cafea"],
+   layers:[["PET","transparent",12],AD,["PET","metalizat",12],AD,["LDPE","",60]], note:"Mai ieftină decât cu aluminiu; potrivită pentru cafea cu rotație rapidă."},
+  {id:"t-cafea-kraft", name:"Cafea – kraft / PET metalizat / PE (aspect natural)", type:"punga", apps:["cafea","ceai","cafea boabe"],
+   layers:[["Hârtie / Kraft","kraft",67],AD,["PET","metalizat",12],AD,["LDPE","",70]], note:"Kraft 50 g/m² ≈ 67 µm la densitatea 0,75. Supapă pentru boabe."},
+  {id:"t-cafea-mono", name:"Cafea – mono-PE reciclabil cu EVOH", type:"punga", apps:["cafea","reciclabil","mono-material"],
+   layers:[["Coex / barieră","mdo",25],AD,["Coex / barieră","evoh",80]], note:"Totul din PE: se reciclează împreună. Bariera la oxigen vine din EVOH."},
+  {id:"t-snacks", name:"Chips / snacks – BOPP / BOPP metalizat", type:"folie", apps:["chips","snacks","pufuleți","alune","covrigei","crackers"],
+   layers:[["BOPP","transparent",20],AD,["BOPP","metalizat",20]], note:"Pentru mașini verticale (VFFS). Metalizarea protejează de lumină și oxigen."},
+  {id:"t-biscuiti", name:"Biscuiți / napolitane – BOPP / BOPP alb sidefat", type:"folie", apps:["biscuiți","napolitane","ciocolată","dulciuri","prăjituri"],
+   layers:[["BOPP","transparent",20],AD,["BOPP","sidefat",30]], note:"Flow-pack orizontal."},
+  {id:"t-batoane", name:"Batoane / dulciuri – BOPP sidefat, un strat", type:"folie", apps:["batoane","ciocolată","dulciuri","înghețată"],
+   layers:[["BOPP","sidefat",35]], note:"Cu adeziv rece (cold seal) pentru ambalare rapidă."},
+  {id:"t-paine-pe", name:"Pâine – pungă LDPE", type:"punga", apps:["pâine","chifle","franzelă","patiserie","cozonac"],
+   layers:[["LDPE","",30]], note:"Microperforare pentru pâine caldă sau crocantă."},
+  {id:"t-paine-bopp", name:"Pâine feliată / toast – BOPP", type:"punga", apps:["pâine feliată","toast","patiserie"],
+   layers:[["BOPP","transparent",30]], note:"Transparență și rigiditate bune la raft."},
+  {id:"t-legume-af", name:"Legume / salate proaspete – BOPP anti-fog", type:"punga", apps:["legume","salată","fructe","ciuperci","verdețuri"],
+   layers:[["BOPP","anti-fog",30]], note:"Microperforare după respirația produsului. Anti-fog: nu se aburește."},
+  {id:"t-cartofi", name:"Cartofi / ceapă – LDPE cu găuri", type:"punga", apps:["cartofi","ceapă","morcovi","legume"],
+   layers:[["LDPE","",40]], note:"Găuri de aerisire."},
+  {id:"t-vacuum", name:"Carne / mezeluri vacuum – OPA / PE", type:"punga", apps:["carne","mezeluri","vacuum","pește","brânză"],
+   layers:[["OPA / PA","",15],AD,["LLDPE","",60]], note:"OPA dă rezistență la perforare și barieră la oxigen."},
+  {id:"t-map", name:"Brânzeturi / mezeluri feliate (MAP) – PET / PE-EVOH", type:"folie", apps:["brânză","cașcaval","mezeluri","carne","atmosferă modificată","capac"],
+   layers:[["PET","transparent",12],AD,["Coex / barieră","evoh",50]], note:"Capac sau flow-pack în atmosferă modificată."},
+  {id:"t-congelate", name:"Legume congelate – PE, un strat", type:"punga", apps:["congelate","legume congelate","fructe congelate"],
+   layers:[["LDPE","",50]], note:"Cu LLDPE în rețetă pentru rezistență la frig."},
+  {id:"t-congelate-lam", name:"Congelate premium – BOPP / PE", type:"punga", apps:["congelate","pește","fructe de mare","pizza"],
+   layers:[["BOPP","transparent",20],AD,["LLDPE","",50]], note:"Imprimare protejată între straturi."},
+  {id:"t-petfood", name:"Hrană animale uscată – PET / PET metalizat / PE", type:"punga", apps:["hrană animale","câini","pisici","granule"],
+   layers:[["PET","transparent",12],AD,["PET","metalizat",12],AD,["LDPE","",100]], note:"Pliu de fund sau lateral; mâner pentru pachetele mari."},
+  {id:"t-doypack", name:"Sosuri / lichide (doypack) – PET / OPA / PE", type:"punga", apps:["sosuri","lichide","ketchup","rezerve","detergent lichid"],
+   layers:[["PET","transparent",12],AD,["OPA / PA","",15],AD,["LLDPE","",100]], note:"OPA pentru rezistență la cădere și perforare."},
+  {id:"t-retort", name:"Sterilizare (retort) – PET / aluminiu / OPA / CPP", type:"punga", apps:["retort","sterilizare","mâncare gătită","hrană umedă","conserve"],
+   layers:[["PET","transparent",12],AD,["Aluminiu","",9],AD,["OPA / PA","",15],AD,["CPP","",70]], note:"Adeziv pentru sterilizare (121 °C)."},
+  {id:"t-paste", name:"Paste / orez / cereale – BOPP / CPP", type:"folie", apps:["paste","orez","cereale","fulgi","leguminoase"],
+   layers:[["BOPP","transparent",20],AD,["CPP","",30]], note:"Transparent, rigid, sudură bună."},
+  {id:"t-zahar", name:"Zahăr / făină / sare – pungă LDPE", type:"punga", apps:["zahăr","făină","sare","mălai"],
+   layers:[["LDPE","",60]], note:""},
+  {id:"t-igienice", name:"Igienice / scutece / șervețele – LDPE", type:"punga", apps:["scutece","șervețele","hârtie igienică","absorbante","igienice"],
+   layers:[["LDPE","",35]], note:"Mâner decupat sau perforat opțional."},
+  {id:"t-industrial", name:"Saci industriali / granule – LDPE gros", type:"punga", apps:["saci industriali","granule","îngrășăminte","construcții","industrial"],
+   layers:[["LDPE","",150]], note:"Pentru 25 kg: 150–200 µm."},
+  {id:"t-menajer", name:"Saci menajeri – HDPE", type:"punga", apps:["saci menajeri","gunoi","menajer"],
+   layers:[["HDPE","",15]], note:"Pentru saci rezistenți: LDPE 25–40 µm."},
+  {id:"t-sacose", name:"Sacoșe magazin – HDPE (maiou)", type:"punga", apps:["sacoșe","maiou","magazin","cumpărături"],
+   layers:[["HDPE","",15]], note:"Sacoșe cu mâner decupat: LDPE 50 µm."}
+];
+// dacă nu aveți materialul din familia cerută, se ia unul apropiat (doar între tipurile de PE)
+const FAM_FALLBACK = { "LLDPE":["LDPE","MDPE"], "LDPE":["LLDPE","MDPE"], "MDPE":["LDPE","HDPE"], "HDPE":["MDPE"] };
+// variante care schimbă proprietățile: un material care le are, dar stratul nu le cere, e ales doar dacă nu există altul
+const VARIANT_WORDS = ["metalizat","alb","sidefat","mat","anti-fog","antifog","negru","color","reciclat","termosudabil","barier","cavitat","opac"];
+const TYPE_WORDS = { punga:"pungă pungi sac saci doypack stand-up", folie:"folie folii rolă role flow-pack", coala:"coală coli" };
+const TYPE_LABEL = { punga:"pungă", folie:"folie / rolă", coala:"coală" };
+
+// materialul din lista voastră pentru un strat: același id (structuri salvate), altfel aceeași familie și cât mai multe cuvinte comune
+function pickMaterial(fam, hint, materialId){
+  if (materialId && S.materials.has(materialId)) return materialId;
+  const words = normKey(hint).split(/[\s/-]+/).filter(w => w.length > 1);
+  for (const f of [fam, ...(FAM_FALLBACK[fam]||[])]){
+    let best = "", bs = -1;
+    for (const [id, m] of sortedMaterials()){
+      if (famOf(m) !== f) continue;
+      const n = normKey(m.name);
+      const extra = VARIANT_WORDS.filter(v => n.includes(v) && !words.some(w => v.includes(w) || w.includes(v))).length;
+      const sc = words.filter(w => n.includes(w)).length*10 - extra*6 + (num(m.price) > 0 ? 3 : 0) + (m.example ? 0 : 1) + (m.densityUnset ? -2 : 0);
+      if (sc > bs){ bs = sc; best = id; }
+    }
+    if (best) return best;
+  }
+  return "";
+}
+function libAll(){
+  const own = [...S.structures.entries()].map(([id, x]) => ({...x, id, own:true,
+    layers:(x.layers||[]).map(l => [l.family, l.hint||"", num(l.thickness), l.materialId||""])}));
+  return [...own, ...STRUCT_LIB.map(x => ({...x, own:false}))];
+}
+function libLayers(x){ return x.layers.map(([fam, hint, t, mid]) => ({ id:uid(), materialId: pickMaterial(fam, hint, mid), thickness:t, fam, hint })); }
+// căutare: fiecare cuvânt (fără diacritice, plural tolerat) în nume, aplicații, notă, tip sau straturi
+function libSearch(q){
+  const toks = normKey(q).split(/[\s,;]+/).filter(t => t.length > 1);
+  const all = libAll();
+  if (!toks.length) return { list: all, partial:false };
+  const scored = all.map(x => {
+    const hay = normKey([x.name, (x.apps||[]).join(" "), x.note, TYPE_WORDS[x.type]||"", x.layers.map(l => l[0]+" "+l[1]).join(" ")].join(" "));
+    const hit = toks.filter(t => hay.includes(t) || (t.length >= 5 && hay.includes(t.slice(0, t.length-2))) || (t.length >= 4 && hay.includes(t.slice(0, t.length-1))));
+    return { x, n: hit.length };
+  }).filter(r => r.n > 0);
+  const full = scored.filter(r => r.n === toks.length);
+  const use = full.length ? full : scored.sort((a,b) => b.n - a.n);
+  return { list: use.map(r => r.x), partial: !full.length && use.length > 0 };
+}
+function libCount(q){ const r = libSearch(q); return normKey(q) && !r.partial ? r.list.length : 0; }
+function libSummary(x){ return x.layers.map(([fam, hint, t]) => { if (fam === "Adeziv") return null; if (x.own) return `${hint || fam} ${fmt(t,0)}`; const lab = fam === "Hârtie / Kraft" ? "Kraft" : fam === "Coex / barieră" ? (hint ? hint.toUpperCase()+"-PE" : "Coex") : fam === "OPA / PA" ? "OPA" : fam === "Aluminiu" ? "ALU" : fam;
+  return `${lab}${hint && !/^(transparent|kraft|mdo|evoh)$/.test(hint) && fam !== "Coex / barieră" ? " "+hint : ""} ${fmt(t,0)}`; }).filter(Boolean).join(" / ") + " µm"; }
+
+async function productFromStructure(x, q){
+  if (!S.canWrite) return;
+  const p = blankProduct();
+  // aplicația = ce ați căutat, fără cuvintele de tip (pungi, folie…)
+  const tw = new Set(normKey(Object.values(TYPE_WORDS).join(" ")).split(" "));
+  const app = String(q||"").split(/\s+/).filter(w => w && !tw.has(normKey(w))).join(" ").trim();
+  p.name = x.name; p.type = x.type || "folie"; p.aplicatie = app || (x.apps||[])[0] || "";
+  p.layers = libLayers(x).map(({id, materialId, thickness}) => ({id, materialId, thickness}));
+  if (p.type !== "folie"){ p.bag = x.bag ? {...x.bag} : {w:200,h:300,flap:0,header:0,gSide:0,gBottom:0}; p.acc = []; p.bagProcPer1000 = 0; }
+  if (x.note) p.notes = x.note;
+  closeLib(); S.showArchived = false;
+  await newProduct(p, p.name);
+  const miss = p.layers.filter(l => !l.materialId).length;
+  toast(miss ? `Produs creat. ${miss} strat(uri) fără material potrivit: alegeți-l din listă.` : "Produs creat din structură. Verificați materialele și grosimile.");
+}
+async function saveStructure(form){
+  if (!S.canWrite || !draft || !S.db) return;
+  const id = uid();
+  const x = { name: form.name.trim() || draft.name || "Structură", apps: form.apps.split(/[,;]+/).map(a => a.trim()).filter(Boolean),
+    type: draft.type || "folie", note: form.note.trim(), by: S.userEmail || "", createdAt: new Date().toISOString(),
+    layers: (draft.layers||[]).map(l => { const m = S.materials.get(l.materialId); return { family: m ? famOf(m) : "Altele", hint: m ? m.name : "", materialId: l.materialId || "", thickness: num(l.thickness) }; }) };
+  if (x.type !== "folie" && draft.bag) x.bag = {...draft.bag};
+  S.structures.set(id, x);
+  try { await S.db.doc("structures/"+id).set(x); toast("Structura a fost salvată în bibliotecă"); }
+  catch(e){ S.structures.delete(id); writeError(e); }
+  LIB.save = null; renderLib();
+}
+
+let LIB = null;  // { q, type, save:{name,apps,note} | null }
+function openLib(q, withSave){
+  LIB = { q: q || "", type: "", save: withSave && draft ? { name: draft.name || "", apps: draft.aplicatie || "", note: "" } : null };
+  let d = $("lib-dlg");
+  if (!d){ d = h("dialog",{id:"lib-dlg",class:"lib","aria-labelledby":"lib-title"}); d.addEventListener("close", () => { LIB = null; }); document.body.append(d); }
+  renderLib(); if (!d.open) d.showModal();
+  const si = $("lib-q"); if (si && !withSave) si.focus();
+}
+function closeLib(){ const d = $("lib-dlg"); if (d && d.open) d.close(); LIB = null; }
+function renderLib(){
+  const d = $("lib-dlg"); if (!d || !LIB) return;
+  const L = LIB;
+  const results = h("div",{style:"display:flex;flex-direction:column;gap:8px"});
+  const draw = () => {
+    const r = libSearch(L.q); let list = r.list.filter(x => !L.type || x.type === L.type);
+    results.replaceChildren();
+    if (r.partial) results.append(h("p",{class:"hint",style:"margin:0",text:"Nicio structură nu se potrivește cu toate cuvintele; acestea se potrivesc parțial."}));
+    if (!list.length){ results.append(h("p",{class:"hint",text:"Nicio structură găsită. Încercați alt cuvânt (de ex. cafea, pâine, legume, carne) sau salvați structura unui produs."})); return; }
+    const grp = (title, items) => { if (!items.length) return; results.append(h("p",{class:"libgrp",text:title}));
+      for (const x of items){
+        const lays = libLayers(x);
+        const tmp = { layers: lays, wastePct:0, markupPct:0, processingPerKg:0, processingPerM2:0, type:"folie", costCurrency:S.display };
+        const c = calc(tmp), miss = [...new Set(lays.filter(l => !l.materialId).map(l => l.fam + (l.hint && l.fam !== "Coex / barieră" && !normKey(l.fam).includes(normKey(l.hint)) ? " "+l.hint : "")))];
+        // gramaj: cu densitățile materialelor voastre; pentru cele lipsă, densitatea tipică din catalog
+        const gsm = lays.reduce((sum, l) => { const m = S.materials.get(l.materialId);
+          const cat = CATALOG.find(e => e[0] === l.fam && l.hint && normKey(e[1]).includes(normKey(l.hint))) || CATALOG.find(e => e[0] === l.fam);
+          return sum + l.thickness * (m ? num(m.density) : cat ? cat[2] : 0.95); }, 0);
+        results.append(h("div",{class:"scard"},
+          h("h3",null, x.name, x.own ? h("span",{class:"chip own",text:"a voastră"}) : null),
+          h("div",{class:"lay",text: `${TYPE_LABEL[x.type]||""} · ${libSummary(x)}`}),
+          h("div",{class:"meta"}, (x.apps||[]).map(a => h("span",{class:"chip app",text:a})),
+            ` ≈ ${fmt(gsm,1)} g/m²` + (c.missing ? "" : ` · materiale ≈ ${fmt(c.matKg,2)} ${cur()}/kg`)),
+          (x.note || miss.length || x.by) ? h("div",{class:"meta"},
+            miss.length ? h("span",{style:"color:var(--warn)",text:`Nu aveți în Materiale: ${miss.join(", ")}. `}) : null,
+            x.note || "", x.by ? ` · salvată de ${x.by}` : "") : null,
+          h("div",{class:"sacts"},
+            h("button",{class:"btn primary",type:"button",disabled:!S.canWrite||!S.db,onclick:()=>productFromStructure(x, L.q.trim())},"Creează produs"),
+            x.own && S.isAdmin ? armDelete(h("button",{class:"btn ghost danger",type:"button"},"Șterge"),"Sigur?",async()=>{
+              S.structures.delete(x.id); draw(); await delDoc("structures/"+x.id); }) : null)));
+      } };
+    grp("Ale voastre", list.filter(x => x.own));
+    grp("Tipice (orientative)", list.filter(x => !x.own));
+  };
+  const q = h("input",{type:"search",id:"lib-q",value:L.q,placeholder:"Aplicație: cafea, pâine, legume, carne, congelate…","aria-label":"Caută după aplicație",
+    oninput:(e)=>{ L.q = e.target.value; draw(); }});
+  const ts = h("select",{"aria-label":"Tip produs",style:"width:auto",onchange:(e)=>{ L.type = e.target.value; draw(); }},
+    h("option",{value:""},"Toate tipurile"), h("option",{value:"punga"},"Pungi"), h("option",{value:"folie"},"Folii / role"));
+  ts.value = L.type;
+  let saveBox = null;
+  if (L.save && draft){
+    const F = L.save, inp = (label, key, ph) => h("label",{class:"f"}, label, h("input",{value:F[key],placeholder:ph,oninput:(e)=>{ F[key] = e.target.value; }}));
+    saveBox = h("div",{class:"libsave"},
+      h("p",{style:"margin:0 0 8px"}, h("strong",null,"Salvați structura produsului deschis: "), libSummary({layers:(draft.layers||[]).map(l => { const m = S.materials.get(l.materialId); return [m ? famOf(m) : "Altele", "", num(l.thickness)]; })})),
+      h("div",{class:"row"}, inp("Nume","name","ex. Cafea 250 g – PET/ALU/PE"), inp("Aplicații (separate prin virgulă)","apps","ex. cafea boabe, cafea măcinată"), inp("Notă","note","ex. cu supapă și zip")),
+      h("div",{style:"display:flex;gap:8px;margin-top:8px"},
+        h("button",{class:"btn primary",type:"button",onclick:()=>saveStructure(F)},"Salvează în bibliotecă"),
+        h("button",{class:"btn ghost",type:"button",onclick:()=>{ L.save = null; renderLib(); }},"Renunță")),
+      h("p",{class:"hint",style:"margin:8px 0 0",text:"Se păstrează materialele și grosimile. Toți colegii o văd și pot crea produse din ea."}));
+  }
+  d.replaceChildren(
+    h("div",{class:"hd"}, h("h2",{id:"lib-title",text:"Structuri după aplicație"}),
+      !L.save && draft && S.canWrite ? h("button",{class:"btn",type:"button",onclick:()=>{ L.save = { name: draft.name||"", apps: draft.aplicatie||"", note:"" }; renderLib(); }},"Salvează structura produsului") : null,
+      h("button",{class:"btn ghost",type:"button","aria-label":"Închide",onclick:closeLib},"✕")),
+    h("div",{class:"bd"}, saveBox,
+      h("div",{class:"libtools"}, q, ts),
+      h("p",{class:"hint",style:"margin:0",text:"Structurile tipice sunt orientative: grosimile, bariera și sudura se confirmă cu clientul, mașina de ambalat și fișele tehnice. „Creează produs” face un produs nou cu materialele voastre din aceeași familie; nu schimbă produsul deschis."}),
+      results));
+  draw();
+}
+
 // ---------- product helpers ----------
 // ---------- modificări simultane ----------
 // Dacă un coleg salvează același produs cât timp îl modificați, salvarea se oprește până alegeți ce variantă rămâne.
@@ -813,7 +1033,9 @@ function renderCalc(){
   refs = {};
   // list
   const listPanel = h("section",{class:"panel"},
-    h("div",{class:"hd"}, h("h2",{text:"Produse"}), h("button",{class:"btn primary",onclick:()=>newProduct(),disabled:!S.canWrite||!S.db},"+ Nou")),
+    h("div",{class:"hd"}, h("h2",{text:"Produse"}),
+      h("button",{class:"btn",title:"Structuri tipice și salvate, după aplicație (cafea, pâine, legume…)",onclick:()=>openLib(""),disabled:!S.db},"Structuri"),
+      h("button",{class:"btn primary",onclick:()=>newProduct(),disabled:!S.canWrite||!S.db},"+ Nou")),
     h("div",{class:"search"}, h("input",{id:"psearch",type:"search",placeholder:"Caută produs, client, aplicație…",value:S.filter,"aria-label":"Caută produs, client sau aplicație",
       oninput:(e)=>{S.filter=e.target.value; renderList();}})),
     refs.archTabs = h("div",{class:"archtabs",role:"tablist","aria-label":"Produse active sau arhivate"}),
@@ -858,7 +1080,8 @@ function renderEditor(){
     ed.append(h("div",{class:"hd"},h("h2",{text:"Structură"})),
       h("div",{class:"empty"}, S.materials.size===0
         ? h("span",null,h("strong",null,"Începeți cu materialele. "),"Adăugați în tabul „Materiale” fiecare material cu densitatea și prețul lui, apoi creați un produs.")
-        : h("span",null,h("strong",null,"Alegeți un produs din listă "),"sau creați unul nou cu „+ Nou”.")));
+        : h("span",null,h("strong",null,"Alegeți un produs din listă "),"sau creați unul nou cu „+ Nou”. ",
+            h("button",{class:"btn",type:"button",onclick:()=>openLib(""),disabled:!S.db},"Pornesc de la o structură după aplicație"))));
     return;
   }
   const id = S.sel;
@@ -879,7 +1102,14 @@ function renderEditor(){
       h("input",{id:"c-"+key,type,value:draft[key]||"",placeholder:ph,disabled:!S.canWrite,list: key==="client" ? "clients-dl" : null,
         oninput:(e)=>{ draft[key]=e.target.value; saveDraft(); }}));
     const dl = h("datalist",{id:"clients-dl"}, [...new Set([...S.products.values()].map(p=>p.client).filter(Boolean))].sort().map(c=>h("option",{value:c})));
-    bd.append(h("div",{class:"row",style:"margin-bottom:14px"}, tf("Client","client","text","nume client"), tf("Aplicație","aplicatie","text","ex. cafea, pâine, legume"), tf("Data ofertei","dataOferta","date"), dl)); }
+    bd.append(h("div",{class:"row",style:"margin-bottom:14px"}, tf("Client","client","text","nume client"), tf("Aplicație","aplicatie","text","ex. cafea, pâine, legume"), tf("Data ofertei","dataOferta","date"), dl));
+    // structuri potrivite pentru aplicația scrisă
+    refs.libHint = h("p",{class:"libhint"});
+    const upd = () => { const q = draft.aplicatie || "", n = libCount(q);
+      refs.libHint.replaceChildren(...(n ? [`Structuri pentru „${q.trim()}”: ${n} `, h("button",{class:"btn ghost",type:"button",style:"color:var(--accent);padding:2px 6px",onclick:()=>openLib(q)},"Vezi structurile →")] : []));
+      refs.libHint.hidden = !n; };
+    upd(); const ai = bd.querySelector("#c-aplicatie"); if (ai) ai.addEventListener("input", upd);
+    bd.append(refs.libHint); }
 
   // product type
   const setType = (t) => { if (draft.type===t) return; draft.type=t;
@@ -933,7 +1163,8 @@ function renderEditor(){
     h("div",{style:"flex:0 0 auto"},h("button",{class:"btn",disabled:!S.canWrite,onclick:()=>{
       const last = draft.layers[draft.layers.length-1];
       draft.layers.push({id:uid(),materialId:last?last.materialId:"",thickness:last?last.thickness:20}); saveDraft(); renderEditor();
-      const n = draft.layers[draft.layers.length-1]; const el=$("f-th-"+n.id); if (el) el.focus(); }},"+ Adaugă strat"))));
+      const n = draft.layers[draft.layers.length-1]; const el=$("f-th-"+n.id); if (el) el.focus(); }},"+ Adaugă strat")),
+    h("div",{style:"flex:0 0 auto"},h("button",{class:"btn ghost",type:"button",disabled:!S.canWrite||!S.db,title:"Păstrează straturile acestui produs în biblioteca de structuri, ca să le refolosiți",onclick:()=>openLib(draft.aplicatie||"", true)},"Salvează structura în bibliotecă"))));
   renderLayerFigures();
 
   // costs
@@ -1162,7 +1393,7 @@ function splitNote(price, cost, overhead, c, suffix){
 function allDocs(){
   const out = [];
   const add = (c, map) => { for (const [id, d] of map) out.push({collection:c, id, data:d}); };
-  add("materials", S.materials); add("accessories", S.accessories); add("products", S.products); add("offers", S.offers);
+  add("materials", S.materials); add("accessories", S.accessories); add("products", S.products); add("offers", S.offers); add("structures", S.structures);
   out.push({collection:"settings", id:"company", data:{overheadPct:num(S.company.overheadPct), wastePct:num(S.company.wastePct), lastBackupAt:S.company.lastBackupAt||""}});
   out.push({collection:"settings", id:"fx", data:{markupPct:num(S.fx.markupPct), manualRate:S.fx.manualRate, manualDate:S.fx.manualDate||""}});
   out.push({collection:"settings", id:"importMap", data:{map:S.importMap||{}}});
@@ -1851,6 +2082,11 @@ renderAll();
     if (d.exists && d.data().currency){ S.legacy = normCur(d.data().currency) || "EUR"; if(!activeInside("view-calc")&&!activeInside("view-mat")) renderAll(); }
   }, ()=>{});
   db.doc("stock/current").onSnapshot((d)=>{ S.stock = d.exists ? d.data() : null; }, ()=>{});
+  db.collection("structures").onSnapshot((snap)=>{
+    S.structures = new Map(snap.docs.map(d=>[d.id, d.data()]));
+    if (LIB) renderLib();
+    else if (S.tab==="calc" && draft && !activeInside("view-calc")) renderEditor();
+  }, ()=>{});
   db.collection("offers").onSnapshot((snap)=>{
     S.offers = new Map(snap.docs.map(d=>[d.id, d.data()]));
     if (S.tab==="calc" && !activeInside("view-calc")) renderHistory();
